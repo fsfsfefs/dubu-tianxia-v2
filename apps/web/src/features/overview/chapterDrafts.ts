@@ -1,3 +1,5 @@
+import {PDF_UPLOAD_LIMIT} from '../../api';
+import {readMemory, writeMemory} from '../reader/summaryMemory';
 import {useEffect, useState, type SetStateAction} from 'react';
 
 export type DraftRect = {x: number; y: number; width: number; height: number};
@@ -19,9 +21,12 @@ async function result<T>(response: Response): Promise<T> {
 export function useChapterDrafts(documentId?: string) {
   const [snapshot, setSnapshot] = useState<{id?: string; items: ChapterDraft[]}>({items: []});
   const [error, setError] = useState('');
-  const [previewZooms, setPreviewZooms] = useState<Record<string, number>>({});
-  const [previewPages, setPreviewPages] = useState<Record<string, number>>({});
-  const [selection, setSelection] = useState<Record<string, string>>({});
+  const [previewZooms, setPreviewZooms] = useState<Record<string, number>>(() => readMemory('draft-zooms', {}));
+  const [previewPages, setPreviewPages] = useState<Record<string, number>>(() => readMemory('draft-pages', {}));
+  const [selection, setSelection] = useState<Record<string, string>>(() => readMemory('draft-selections', {}));
+  useEffect(() => {writeMemory('draft-zooms', previewZooms);}, [previewZooms]);
+  useEffect(() => {writeMemory('draft-pages', previewPages);}, [previewPages]);
+  useEffect(() => {writeMemory('draft-selections', selection);}, [selection]);
   useEffect(() => {
     setSnapshot({id: documentId, items: []});
     setError('');
@@ -62,7 +67,8 @@ export function useChapterDrafts(documentId?: string) {
     select: (key: string, id: string) => setSelection(previous => ({...previous, [key]: id})),
     async upload(scope: DraftScope, file: File) {
       if (!documentId) throw new Error('请先打开教材。');
-      if (file.size > 20 * 1024 * 1024) throw new Error('导入稿单份不超过 20 MB。');
+      const limit = file.name.toLowerCase().endsWith('.pdf') ? PDF_UPLOAD_LIMIT : 20 * 1024 * 1024;
+      if (file.size > limit) throw new Error('PDF单份不超过200MB，其他导入稿单份不超过20MB。');
       const form = new FormData();
       for (const [key, value] of Object.entries(scope)) if (value !== undefined) form.set(key, String(value));
       form.set('file', file);

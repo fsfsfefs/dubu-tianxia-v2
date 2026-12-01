@@ -248,7 +248,18 @@ def _chapter_draft_ink(connection):
         connection.execute("ALTER TABLE chapter_drafts ADD COLUMN ink TEXT NOT NULL DEFAULT '[]'")
 
 
-MIGRATIONS = ((1, 'baseline tables', _baseline), (2, 'legacy learning columns', _legacy_columns), (3, 'note images', _note_images), (4, 'saved chats', _saved_chats), (5, 'flashcard explanations', _flashcard_explanations), (6, 'chapter drafts', _chapter_drafts), (7, 'chapter draft ink', _chapter_draft_ink))
+def _flashcard_categories(connection):
+    connection.execute("""CREATE TABLE IF NOT EXISTS flashcard_categories (
+        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        name TEXT NOT NULL COLLATE NOCASE,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(document_id, name))""")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(flashcards)")}
+    if "category" not in columns:
+        connection.execute("ALTER TABLE flashcards ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+
+
+MIGRATIONS = ((1, 'baseline tables', _baseline), (2, 'legacy learning columns', _legacy_columns), (3, 'note images', _note_images), (4, 'saved chats', _saved_chats), (5, 'flashcard explanations', _flashcard_explanations), (6, 'chapter drafts', _chapter_drafts), (7, 'chapter draft ink', _chapter_draft_ink), (8, 'flashcard categories', _flashcard_categories))
 
 
 def migrate(connection, migrations=MIGRATIONS):

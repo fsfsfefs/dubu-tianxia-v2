@@ -144,6 +144,9 @@ def run(args):
                         raise RuntimeError('Native frontend did not become ready')
                 except Exception as error:
                     result['error'] = type(error).__name__
+                    result['detail'] = str(error)
+                    import traceback
+                    result['traceback'] = traceback.format_exc()
                 finally:
                     Path(args.smoke_report).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
                     window.destroy()
@@ -152,7 +155,7 @@ def run(args):
                 private_mode=False, storage_path=str(home / 'webview'),
                 localization={'global.quitConfirmation': '退出读步天下？后台任务将停止，已完成分块会保留，重启后可在任务中心继续。'})
             if args.smoke_test and (result.get('error') or not result.get('native_ui')):
-                raise RuntimeError('桌面冒烟验证失败，请检查报告。')
+                raise RuntimeError('桌面冒烟验证失败：' + json.dumps(result, ensure_ascii=False))
         finally:
             server.stop()
 

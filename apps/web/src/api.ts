@@ -73,7 +73,7 @@ export type ChatMessage = {
 export type Flashcard = {
   id: string; document_id: string; page_number: number | null; question: string;
   answer: string; explanation?: string; source_excerpt: string; created_at: string; review_count: number;
-  mastered: number; last_reviewed_at: string | null;
+  category?: string; mastered: number; last_reviewed_at: string | null;
 };
 
 async function json<T>(response: Response): Promise<T> {
@@ -115,7 +115,9 @@ export async function moveDocument(documentId: string, folderId: string | null):
   }))).document;
 }
 
+export const PDF_UPLOAD_LIMIT = 200 * 1024 * 1024;
 export async function uploadDocument(file: File): Promise<DocumentRecord> {
+  if (file.size > PDF_UPLOAD_LIMIT) throw new Error("PDF 不能超过 200 MB。");
   const form = new FormData();
   form.append('file', file);
   return (await json<{document: DocumentRecord}>(await fetch('/api/documents', {
@@ -241,9 +243,9 @@ export async function listFlashcards(documentId: string): Promise<Flashcard[]> {
   return (await json<{flashcards: Flashcard[]}>(await fetch(`/api/documents/${documentId}/flashcards`))).flashcards;
 }
 
-export async function generateFlashcards(documentId: string, input: {profile_id: string; page_number: number; excerpt: string; count?: number | null}): Promise<Flashcard[]> {
+export async function generateFlashcards(documentId: string, input: {profile_id: string; page_number: number; excerpt: string; count?: number | null}, signal?: AbortSignal): Promise<Flashcard[]> {
   return (await json<{flashcards: Flashcard[]}>(await fetch(`/api/documents/${documentId}/flashcards/generate`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(input),
+    method: 'POST', signal, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(input),
   }))).flashcards;
 }
 
@@ -494,3 +496,19 @@ export async function deleteInkMark(documentId:string,memberIds:string[],regionI
 export type SavedChat={id:string;document_id:string;title:string;kind:'chat'|'master';messages:{role:'user'|'assistant';content:string}[];revision:number};
 export async function listSavedChats(doc:string):Promise<SavedChat[]>{return (await json<{chats:SavedChat[]}>(await fetch(`/api/documents/${doc}/saved-chats`))).chats;}
 export async function writeSavedChat(doc:string,data:Omit<SavedChat,'id'|'document_id'>,id?:string):Promise<SavedChat>{return (await json<{chat:SavedChat}>(await fetch(`/api/documents/${doc}/saved-chats${id?'/'+encodeURIComponent(id):''}`,{method:id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}))).chat;}
+
+
+export type FlashcardCategory = {name: string; document_id: string};
+export async function listFlashcardCategories(documentId: string): Promise<FlashcardCategory[]> {
+  return (await json<{categories: FlashcardCategory[]}>(await fetch(`/api/documents/${documentId}/flashcard-categories`))).categories ?? [];
+}
+export async function changeFlashcardCategory(documentId: string, action: 'create' | 'rename' | 'delete', name: string, newName?: string): Promise<FlashcardCategory> {
+  return json(await fetch(`/api/documents/${documentId}/flashcard-categories${action === 'create' ? '' : '/' + action}`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name, new_name: newName}),
+  }));
+}
+export async function moveFlashcard(documentId: string, cardId: string, category: string): Promise<Flashcard> {
+  return (await json<{flashcard: Flashcard}>(await fetch(`/api/documents/${documentId}/flashcards/${cardId}/category`, {
+    method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({category}),
+  }))).flashcard;
+}

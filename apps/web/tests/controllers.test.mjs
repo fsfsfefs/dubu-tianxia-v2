@@ -80,7 +80,7 @@ test('unmount aborts active chat and ignores late errors', async () => {
 
 test('card generation rejects duplicate submissions and ignores an older book visit', async () => {
   const previous = globalThis.fetch; const calls = [];
-  globalThis.fetch = () => {const done = deferred(); calls.push(done); return done.promise;};
+  globalThis.fetch = url => {if (url.endsWith('/flashcard-categories')) return Promise.resolve({ok: true, json: async () => ({categories: []})}); const done = deferred(); calls.push(done); return done.promise;};
   try {
     const hook = renderHook(({doc}) => {
       const [busy, setBusy] = React.useState(false);
@@ -307,4 +307,58 @@ test('named chats save before new chat, restore history and do not use legacy pe
   await act(async()=>{await hook.result.current.switchChat(records[0].id);});
   assert.equal(hook.result.current.assistantMessages[1].content,'第一段回答');
  }finally{globalThis.fetch=previous;window.prompt=oldPrompt;}
+});
+
+test('recognition cancellation aborts waiting and stale replies cannot finish a new request', async () => {
+  const previous = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = (_url, options) => {const pending = deferred(); requests.push({pending, signal: options.signal}); return pending.promise;};
+  try {
+    const hook = renderHook(() => {const [busy, setBusy] = React.useState(false); return {...useFlashcards({activeDocument: book, activeProfile: 'model', currentPage: 1, excerpt: '题目', busy, setBusy, setError() {}}), busy};});
+    let first, second;
+    act(() => {first = hook.result.current.makeFlashcards();});
+    assert.equal(hook.result.current.recognizing, true);
+    act(() => hook.result.current.cancelGeneration());
+    assert.equal(requests[0].signal.aborted, true); assert.equal(hook.result.current.busy, false);
+    assert.match(hook.result.current.generationError, /取消/);
+    act(() => {second = hook.result.current.makeFlashcards();});
+    await act(async () => {requests[0].pending.resolve({ok: true, json: async () => ({flashcards: [{id: 'late'}]})}); await first;});
+    assert.equal(hook.result.current.busy, true); assert.equal(hook.result.current.flashcards.length, 0);
+    await act(async () => {requests[1].pending.resolve({ok: false, status: 504, json: async () => ({detail: '识题等待5分钟超时'})}); await second;});
+    assert.equal(hook.result.current.recognizing, false); assert.match(hook.result.current.generationError, /5分钟超时/);
+    hook.unmount();
+  } finally {globalThis.fetch = previous;}
+});
+
+
+test('practice categories filter cards and moving does not open the question', async () => {
+  const previous = globalThis.fetch; const moves = []; const opened = [];
+  const cards = [{id: 'one', question: '问题1', answer: '答案', category: '', review_count: 3}, {id: 'two', question: '问题2', answer: '答案', category: '错题'}];
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith('/flashcard-categories')) return {ok: true, json: async () => ({categories: [{name: '错题', document_id: 'A'}]})};
+    const category = JSON.parse(options.body).category; moves.push(category);
+    return {ok: true, json: async () => ({flashcard: {...cards[0], category}})};
+  };
+  try {
+    let current;
+    function View() {
+      const [busy, setBusy] = React.useState(false);
+      const practice = useFlashcards({activeDocument: book, activeProfile: '', currentPage: 1, excerpt: '', busy, setBusy, setError() {}});
+      current = practice;
+      return React.createElement(PracticeWorkspace, {practice, canGenerate: false, busy, error: '', onOpenCard: id => opened.push(id)});
+    }
+    const ui = render(React.createElement(View));
+    await waitFor(() => assert.equal(current.categories.length, 1));
+    act(() => current.setFlashcards(cards));
+    const select = ui.getAllByRole('combobox', {name: '移动到分类'})[0];
+    fireEvent.click(select);
+    fireEvent.change(select, {target: {value: '错题'}});
+    await waitFor(() => assert.equal(current.flashcards[0].category, '错题'));
+    assert.deepEqual(moves, ['错题']); assert.deepEqual(opened, []);
+    assert.equal(current.flashcards[0].review_count, 3);
+    fireEvent.change(ui.getByRole('combobox', {name: '筛选题目分类'}), {target: {value: 'category:'}});
+    assert.equal(ui.queryByText('问题1'), null);
+    fireEvent.change(ui.getByRole('combobox', {name: '筛选题目分类'}), {target: {value: 'category:错题'}});
+    assert.ok(ui.getByText('问题1')); assert.ok(ui.getByText('问题2'));
+  } finally {globalThis.fetch = previous;}
 });

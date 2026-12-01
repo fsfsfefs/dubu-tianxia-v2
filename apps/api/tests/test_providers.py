@@ -218,3 +218,67 @@ def test_complete_timeout_override_is_per_request_and_preserves_client_default()
     asyncio.run(run())
     assert [item["read"] for item in observed] == [7, 300, 7]
     assert observed[1] == {"connect": 20, "read": 300, "write": 60, "pool": 20}
+
+
+def complete_payload(payload, *, profile=None, disable_thinking=False):
+    calls = []
+    class Client:
+        async def post(self, url, **kwargs):
+            calls.append(kwargs['json'])
+            return httpx.Response(200, json=payload, request=httpx.Request('POST', url))
+    profile = profile or responses_profile()
+    try:
+        result = run_immediate(OpenAICompatibleProvider(Client()).complete(profile, 'test-key', system='目录', prompt='标题', disable_thinking=disable_thinking))
+        return result, calls
+    finally:
+        assert len(calls) == 1  # Never retry a billed request implicitly.
+
+
+def test_empty_top_level_text_does_not_hide_response_messages():
+    payload = {'output_text': ' ', 'output': [
+        {'type': 'reasoning', 'summary': [{'text': 'not the answer'}]},
+        {'type': 'message', 'content': [{'type': 'output_text', 'text': '正文1'}, {'type': 'output_text', 'text': '正文2'}]},
+    ]}
+    assert complete_payload(payload)[0] == '正文1正文2'
+    assert extract_response_text({'output': None}) == ''
+    assert extract_response_text({'output': [{'type': 'message', 'content': None}]}) == ''
+
+
+@pytest.mark.parametrize('text', ['', '[{"title":"部分目录","page":1,"depth":0}]'])
+def test_nonstream_incomplete_is_rejected_even_with_parseable_partial_text(text):
+    from reader_next_api.providers import IncompleteModelResponse
+    with pytest.raises(IncompleteModelResponse, match='max_output_tokens'):
+        complete_payload({'id':'resp-budget','status':'incomplete','output_text':text,'incomplete_details':{'reason':'max_output_tokens'}})
+
+
+@pytest.mark.parametrize('payload,message', [
+    ({'status':'failed','error':{'message':'model failed'}}, 'model failed'),
+    ({'error':{'message':'quota exceeded'}}, 'quota exceeded'),
+    ({'status':'queued'}, '尚未完成'),
+    ({'status':'completed','output':[{'type':'reasoning','summary':[{'text':'private thought'}]}]}, '只返回了思考内容'),
+    ({'output':None}, '未返回正文'),
+])
+def test_nonstream_reports_actionable_errors_without_reasoning_as_answer(payload,message):
+    with pytest.raises(RuntimeError, match=message) as caught:
+        complete_payload(payload)
+    assert 'private thought' not in str(caught.value)
+
+
+def test_outline_thinking_option_is_scoped_to_supported_official_model_only():
+    from dataclasses import replace
+    model = replace(responses_profile(), model='doubao-seed-evolving')
+    payload = {'status':'completed','output_text':'[]'}
+    result,calls = complete_payload(payload, profile=model, disable_thinking=True)
+    assert result == '[]' and calls[0]['thinking'] == {'type':'disabled'}
+    assert calls[0]['max_output_tokens'] == model.max_tokens
+    assert 'thinking' not in complete_payload(payload, profile=model)[1][0]
+    for other in [replace(model,endpoint='https://proxy.example/responses'),replace(model,model='other-model'),replace(model,model='ep-unknown')]:
+        assert 'thinking' not in complete_payload(payload,profile=other,disable_thinking=True)[1][0]
+
+
+def test_chat_complete_length_does_not_accept_partial_json():
+    from dataclasses import replace
+    from reader_next_api.providers import IncompleteModelResponse
+    profile=replace(responses_profile(),endpoint='https://example.com/chat/completions')
+    with pytest.raises(IncompleteModelResponse,match='输出额度'):
+        complete_payload({'choices':[{'finish_reason':'length','message':{'content':'[]'}}]},profile=profile)

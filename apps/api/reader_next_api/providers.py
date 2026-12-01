@@ -55,15 +55,21 @@ def response_error_detail(response: httpx.Response) -> str:
 
 
 def extract_response_text(payload: dict) -> str:
-    if isinstance(payload.get("output_text"), str):
-        return payload["output_text"]
+    # Some compatible gateways include an empty SDK convenience field alongside output.
+    direct = payload.get("output_text")
+    if isinstance(direct, str) and direct.strip():
+        return direct
     parts: list[str] = []
-    for item in payload.get("output", []):
+    output = payload.get("output")
+    for item in output if isinstance(output, list) else []:
         if not isinstance(item, dict) or item.get("type") != "message":
             continue
-        for content in item.get("content", []):
-            if isinstance(content, dict) and content.get("type") == "output_text" and content.get("text"):
-                parts.append(str(content["text"]))
+        contents = item.get("content")
+        for content in contents if isinstance(contents, list) else []:
+            if isinstance(content, dict) and content.get("type") == "output_text":
+                text = content.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
     return "".join(parts)
 
 
@@ -326,7 +332,7 @@ class OpenAICompatibleProvider:
 
     async def complete(
         self, profile: ModelProfile, api_key: str, *, system: str, prompt: str, images: list[str] | None = None,
-        timeout: float | None = None
+        timeout: float | None = None, disable_thinking: bool = False
     ) -> str:
         responses_api = uses_responses_api(profile)
         content = prompt
@@ -343,6 +349,12 @@ class OpenAICompatibleProvider:
             stream=False,
             temperature=min(profile.temperature, 0.4),
         )
+        # Limit this task option to the documented provider/model combination.
+        # Do not send vendor extensions to arbitrary OpenAI-compatible endpoints.
+        if (disable_thinking and responses_api
+                and urlsplit(profile.endpoint).hostname == "ark.cn-beijing.volces.com"
+                and profile.model == "doubao-seed-evolving"):
+            body["thinking"] = {"type": "disabled"}
         owned = self.client is None
         client = self.client or httpx.AsyncClient(timeout=120)
         try:
@@ -354,12 +366,35 @@ class OpenAICompatibleProvider:
             )
             check_http_response(response)
             payload = response.json()
+            if not isinstance(payload, dict):
+                raise RuntimeError("模型服务返回格式无效，请检查接口兼容性。")
+            if payload.get("error"):
+                raise_service_error(payload)
             if responses_api:
+                status = payload.get("status")
+                if status == "incomplete":
+                    raise IncompleteModelResponse(payload)
+                if status == "failed":
+                    raise_service_error(payload.get("error") or {"message": "模型响应失败，请检查服务商控制台。"})
+                if status in {"queued", "in_progress", "cancelled"}:
+                    raise RuntimeError("模型尚未完成正文生成或已取消，请检查服务商任务状态后手动重试。")
                 text = extract_response_text(payload)
-                if not text:
-                    raise RuntimeError("Responses API 没有返回可读取的文本内容。")
+                if not text.strip():
+                    output = payload.get("output")
+                    items = output if isinstance(output, list) else []
+                    if any(isinstance(item, dict) and item.get("type") == "reasoning" for item in items):
+                        raise RuntimeError("模型只返回了思考内容，尚未生成正文。请提高最大输出 Token，或在支持的模型中关闭深度思考后手动重试。")
+                    raise RuntimeError("模型未返回正文。请检查输出 Token、内容限制及接口兼容性后手动重试。")
                 return text
-            return str(payload["choices"][0]["message"]["content"])
+            choice = payload["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise IncompleteModelResponse({"incomplete_details": {"reason": "max_tokens"}})
+            if choice.get("finish_reason") == "content_filter":
+                raise ModelContentFilterError()
+            text = choice["message"].get("content")
+            if not isinstance(text, str) or not text.strip():
+                raise RuntimeError("模型未返回正文，请检查输出额度及模型设置后手动重试。")
+            return text
         finally:
             if owned:
                 await client.aclose()

@@ -1,3 +1,6 @@
+import {DraftLinkManager} from './DraftLinkManager';
+import {useInkTarget} from '../reader/sharedInk';
+import {useSummaryScroll} from '../reader/summaryMemory';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction} from 'react';
 import {getDocument, GlobalWorkerOptions, type PDFDocumentProxy} from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -5,7 +8,6 @@ import {draftFile, type ChapterDraft, type DraftLink, type DraftLinkInput} from 
 
 import {pageAtViewportY} from '../reader/pageViewport';
 import {useDraftInk} from './useDraftInk';
-import {DraftInkTools} from './DraftInkTools';
 import '../../pdf-reader.css';
 import '../reader/AnnotationLayer.css';
 import type {ReaderInkTools} from '../reader/useAnnotations';
@@ -94,16 +96,18 @@ function HtmlPage({html, styles, word, zoom, onWheel}: {
     }}/>;
 }
 
-export default function DraftPreview({draft, page, setPage, zoom, setZoom, onJump, onSave, onDelete, toolsCollapsed, inkTools}: {
-  draft: ChapterDraft; page: number; setPage: (page: number) => void; onJump: (page: number, label: string) => void;
+export default function DraftPreview({active = true, draft, page, setPage, zoom, setZoom, onJump, onSave, onDelete, inkTools}: {
+  active?: boolean; draft: ChapterDraft; page: number; setPage: (page: number) => void; onJump: (page: number, label: string) => void;
   zoom: number; setZoom: Dispatch<SetStateAction<number>>; toolsCollapsed?: boolean; inkTools?: ReaderInkTools;
   onSave: (link: DraftLinkInput, id?: string) => Promise<unknown>; onDelete: (id: string) => Promise<unknown>;
 }) {
   const ink = useDraftInk(draft, inkTools);
+  const activateInk = useInkTarget('draft:' + draft.id, {undo: ink.annotations.undoAnnotation, depth: ink.annotations.annotationUndoDepth}, active && draft.format === 'pdf');
   const [viewportWidth, setViewportWidth] = useState(0);
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [html, setHtml] = useState<HtmlPreview>();
   const [editor, setEditor] = useState<DraftLinkInput & {id?: string}>();
+  const [managerOpen, setManagerOpen] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -118,7 +122,7 @@ export default function DraftPreview({draft, page, setPage, zoom, setZoom, onJum
   const zoomStatus = useRef<HTMLOutputElement>(null);
   const {changeZoom, wheelDirect, setWheelDirect} = useReaderZoom({
     documentId: draft.id, enabled: Boolean(pdf || html), zoom, setZoom, root: scroller, stage, status: zoomStatus,
-    touchWrites: !!ink.tools.annotationTool && !ink.tools.penOnly && !placing, regionMode: false, delegateTouch: placing && !toolsCollapsed, wheelStorageKey: 'draft-wheel-zoom',
+    touchWrites: !!ink.tools.annotationTool && !ink.tools.penOnly && !placing, regionMode: false, delegateTouch: placing, wheelStorageKey: 'draft-wheel-zoom',
     onTouchGesture: () => {if (placing) setPlacing(false);},
   });
   useLayoutEffect(() => {
@@ -165,12 +169,14 @@ export default function DraftPreview({draft, page, setPage, zoom, setZoom, onJum
     if (pdf && mode === 'scroll') scrollToPage(pendingPage.current);
   }, [mode, pdf, scrollToPage]);
 
+  useSummaryScroll('draft-scroll:' + draft.id + (mode === 'click' ? ':' + page : ':continuous'), scroller, active && Boolean(pdf || html) && (!pdf || viewportWidth > 0));
+
   if (error) return <p role="alert">无法预览导入稿。{error}</p>;
   if (!pdf && !html) return <p role="status">正在读取导入稿…</p>;
   const total = pdf?.numPages ?? html?.pages.length ?? 1;
   const current = Math.min(total, page);
   const scrolling = Boolean(pdf && mode === 'scroll' && total > 1);
-  const links = draft.links.filter(link => link.anchor === current);
+  const links = [...draft.links].sort((first, second) => first.anchor - second.anchor);
   const changePage = (target: number) => {
     if (target < 1 || target > total || !Number.isInteger(target)) return;
     pendingPage.current = target;
@@ -179,6 +185,7 @@ export default function DraftPreview({draft, page, setPage, zoom, setZoom, onJum
     setPage(target);
   };
   const startEditor = (link?: DraftLink) => {
+    if (link) changePage(link.anchor);
     setEditor(link ? {...link} : {anchor: current, page: 0, label: '', rect: pdf ? defaultDraftRect : undefined});
     setPlacing(Boolean(pdf));
     setLinkError('');
@@ -196,17 +203,18 @@ export default function DraftPreview({draft, page, setPage, zoom, setZoom, onJum
     const isEditorPage = editor?.anchor === number;
     return <DraftPdfSheet key={number} pdf={pdf} number={number} aspect={aspects[number] ?? aspects[1] ?? 0.707}
       renderWidth={viewportWidth * zoom}
-      visible={!scrolling || Math.abs(current - number) <= 2} editing={Boolean(isEditorPage && placing && !busy && !toolsCollapsed)}
-      rect={isEditorPage && !toolsCollapsed ? editor?.rect : undefined} links={draft.links.filter(link => link.anchor === number)}
-      ink={ink} onAspect={storeAspect} onPlace={rect => {setEditor(previous => previous && {...previous, rect}); setPlacing(false);}} onJump={onJump}/>;
+      visible={!scrolling || Math.abs(current - number) <= 2} editing={Boolean(isEditorPage && placing && !busy)}
+      rect={isEditorPage ? editor?.rect : undefined} links={draft.links.filter(link => link.anchor === number)}
+      ink={ink} onAspect={storeAspect} onPlace={rect => {setEditor(previous => previous && {...previous, rect}); setPlacing(false);}} onJump={onJump} onResizeLink={busy ? undefined : (link, rect) => commit(() => onSave({anchor: link.anchor, page: link.page, label: link.label, rect}, link.id))} onEditLink={(rect, link) => {
+        setEditor(link ? {...link} : {anchor: number, page: 0, label: '', rect});
+        setPlacing(false); setLinkError('');
+      }}/>;
   }
-  return <div className="chapter-draft-reader" onKeyDownCapture={event => {
+  return <div onPointerDownCapture={activateInk} onFocusCapture={activateInk} className="chapter-draft-reader" data-link-editing={Boolean(editor) || undefined} onKeyDownCapture={event => {
     if (!pdf || !event.ctrlKey || event.shiftKey || event.key.toLowerCase() !== 'z') return;
     if ((event.target as HTMLElement).closest('input,textarea,[contenteditable="true"]')) return;
     event.preventDefault(); event.stopPropagation(); void ink.annotations.undoAnnotation();
   }}>
-    {pdf && <DraftInkTools tools={ink.tools} loaded={ink.loaded} onUndo={() => void ink.annotations.undoAnnotation()}
-      undoDepth={ink.annotations.annotationUndoDepth}/>}
     {ink.error && <p role="alert">{ink.error}</p>}
     <div className="chapter-draft-controls">
       {pdf && total > 1 && <label>翻页方式 <select aria-label="导入稿翻页方式" value={mode} disabled={busy || Boolean(editor)}
@@ -220,6 +228,7 @@ export default function DraftPreview({draft, page, setPage, zoom, setZoom, onJum
           onChange={event => changePage(event.currentTarget.valueAsNumber)}/> / {total}</label>
         <button type="button" disabled={current >= total || busy || Boolean(editor)} onClick={() => changePage(current + 1)}>下一页</button></>}
       <button type="button" disabled={busy || Boolean(editor)} onClick={() => startEditor()}>添加教材页码跳转</button>
+      <button type="button" aria-haspopup="dialog" disabled={busy || Boolean(editor)} onClick={() => {setLinkError(''); setManagerOpen(true);}}>管理全部跳转（{links.length}）</button>
     </div>
     <div className="chapter-draft-controls chapter-draft-zoom" role="group" aria-label="导入稿缩放">
       <button type="button" aria-label="缩小导入稿" disabled={zoom <= .5} onClick={() => changeZoom(zoom - .1)}>−</button>
@@ -228,7 +237,7 @@ export default function DraftPreview({draft, page, setPage, zoom, setZoom, onJum
       <button type="button" onClick={() => changeZoom(1)}>适应宽度</button>
       <label><input type="checkbox" checked={wheelDirect} onChange={event => setWheelDirect(event.target.checked)}/>滚轮缩放</label>
     </div>
-    {(editor || links.length > 0 || linkError) && <div className="chapter-draft-link-controls">
+    {(editor || linkError) && <div className="chapter-draft-link-controls">
     {editor && <form aria-label="教材页码跳转编辑" className="chapter-draft-controls chapter-draft-editor" onSubmit={event => {
       event.preventDefault();
       const {id, ...link} = editor;
@@ -239,6 +248,14 @@ export default function DraftPreview({draft, page, setPage, zoom, setZoom, onJum
         onChange={event => setEditor({...editor, page: event.currentTarget.valueAsNumber || 0})}/></label>
       <label>按钮名称 <input name="label" maxLength={100} placeholder="可选" value={editor.label}
         onChange={event => setEditor({...editor, label: event.currentTarget.value})}/></label>
+      {pdf && editor.rect && <>{(['width', 'height'] as const).map(axis => <label key={axis}>{axis === 'width' ? '按钮宽度（%）' : '按钮高度（%）'}
+        <input type="number" min="1" max={Math.floor((1 - editor.rect![axis === 'width' ? 'x' : 'y']) * 100)} step="1"
+          value={Math.round(editor.rect![axis] * 100)} onChange={event => {
+            const value = event.currentTarget.valueAsNumber;
+            if (!Number.isFinite(value)) return;
+            const box = editor.rect!;
+            setEditor({...editor, rect: {...box, [axis]: Math.max(.01, Math.min(1 - box[axis === 'width' ? 'x' : 'y'], value / 100))}});
+          }}/></label>)}</>}
       {pdf && <button type="button" aria-pressed={placing} disabled={busy} onClick={() => {
         if (scrolling) scrollToPage(editor.anchor);
         setPlacing(!placing);
@@ -248,16 +265,14 @@ export default function DraftPreview({draft, page, setPage, zoom, setZoom, onJum
       {placing && <span role="status">在本页点击放置，或拖出矩形自定大小。</span>}
     </form>}
     {linkError && <p role="alert">{linkError}</p>}
-    {links.length > 0 && <details className="chapter-draft-link-list" open={!pdf || links.some(link => !link.rect) ? true : undefined}>
-      <summary>管理本页跳转（{links.length}）</summary>
-      {links.map(link => <div className="chapter-draft-controls" key={link.id}>
-        {pdf && link.rect ? <span>{draftLinkLabel(link)}</span> :
-          <button type="button" onClick={() => onJump(link.page, draftLinkLabel(link))}>{draftLinkLabel(link)}</button>}
-        <button type="button" disabled={busy || Boolean(editor)} onClick={() => startEditor(link.rect || !pdf ? link : {...link, rect: defaultDraftRect})}>编辑跳转</button>
-        <button type="button" disabled={busy || Boolean(editor)} onClick={() => void commit(() => onDelete(link.id))}>删除跳转</button>
-      </div>)}
-    </details>}
+
     </div>}
+    {managerOpen && active && <DraftLinkManager links={links} busy={busy} error={linkError}
+      onClose={() => setManagerOpen(false)}
+      onLocate={link => {changePage(link.anchor); setManagerOpen(false);}}
+      onJump={link => {setManagerOpen(false); onJump(link.page, draftLinkLabel(link));}}
+      onEdit={link => {setManagerOpen(false); startEditor(link.rect || !pdf ? link : {...link, rect: defaultDraftRect});}}
+      onDelete={link => void commit(() => onDelete(link.id))}/>}
     <div className="chapter-draft-viewport">
       <div className="chapter-draft-scroll" data-pdf={Boolean(pdf)} aria-label={scrolling ? '滑动翻阅导入稿' : '导入稿正文滚动区'}
         ref={scroller} tabIndex={0} onScroll={event => {

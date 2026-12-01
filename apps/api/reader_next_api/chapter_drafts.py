@@ -4,6 +4,7 @@ from zipfile import BadZipFile, ZipFile
 from pydantic import BaseModel, Field, model_validator
 
 MAX_DRAFT_BYTES = 20 * 1024 * 1024
+MAX_PDF_BYTES = 200 * 1024 * 1024
 DRAFT_TYPES = {
     "pdf": "application/pdf",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -35,8 +36,9 @@ class DraftLink(BaseModel):
 def validate_draft(kind, data):
     if kind not in DRAFT_TYPES:
         raise ValueError("请选择 PDF、Word（.docx）、Markdown 或 TXT。")
-    if not data or len(data) > MAX_DRAFT_BYTES:
-        raise ValueError("请选择非空文件，单份不超过 20 MB。")
+    limit = MAX_PDF_BYTES if kind == "pdf" else MAX_DRAFT_BYTES
+    if not data or len(data) > limit:
+        raise ValueError("请选择非空文件，PDF单份不超过200MB，其他格式不超过20MB。")
     if kind == "pdf" and not data.startswith(b"%PDF-"):
         raise ValueError("PDF 文件无效。")
     if kind == "docx":

@@ -9,7 +9,7 @@ from pypdf import PdfReader
 from starlette.responses import Response
 
 from ..schemas import HighlightInput
-from ..chapter_drafts import DRAFT_TYPES, MAX_DRAFT_BYTES, DraftLink, validate_draft
+from ..chapter_drafts import DRAFT_TYPES, MAX_DRAFT_BYTES, MAX_PDF_BYTES, DraftLink, validate_draft
 
 METADATA = "id,document_id,chapter_key,chapter_title,start_page,end_page,depth,filename,format,links,created_at"
 
@@ -58,7 +58,7 @@ def create_router(runtime):
         if not filename or len(filename) > 255:
             raise HTTPException(422, "文件名无效。")
         kind = filename.lower().rpartition(".")[2]
-        data = file.file.read(MAX_DRAFT_BYTES + 1)
+        data = file.file.read((MAX_PDF_BYTES if kind == "pdf" else MAX_DRAFT_BYTES) + 1)
         try:
             validate_draft(kind, data)
         except ValueError as error:

@@ -1,3 +1,4 @@
+import {useInkTarget} from './features/reader/sharedInk';
 import {useReaderZoom,pageContentTop} from './features/reader/useReaderZoom';
 import {joinRegionLines} from './features/reader/regionText';
 import {pageAtViewportY} from './features/reader/pageViewport';
@@ -75,9 +76,10 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
   const pageSources = useRef(new Map<number, 'native' | 'ocr'>());
   const ocrCache = useRef(new Map<number, OcrWord[]>());
   const {query, setQuery, searching, searchedPages, setSearchedPages, lastSearchQuery, setLastSearchQuery, results, setResults, searchDocument, cancelSearch, pageTextCache} = usePdfSearch(document.id, pdf, setError);
-  const {renameMark,removeMark,annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly, annotationDraft, setAnnotationDraft, annotationToolbarOpen, setAnnotationToolbarOpen, annotationUndoDepth,
+  const {palmProtection,setPalmProtection,renameMark,removeMark,annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly, annotationDraft, setAnnotationDraft, annotationToolbarOpen, setAnnotationToolbarOpen, annotationUndoDepth,
     highlightQuery, setHighlightQuery, editingHighlight, setEditingHighlight, highlightComment, setHighlightComment, highlightTags, setHighlightTags,
     saveTextHighlight, recolorHighlight, saveHighlightDetails, removeHighlight, saveInkAnnotation, eraseInkAt, undoAnnotation, togglePageMark} = useAnnotations(document, highlights, setHighlights, setError);
+  const activateInk = useInkTarget('original:' + document.id, {undo: undoAnnotation, depth: annotationUndoDepth, marks: () => setInkMarksOpen(value => !value)});
   const url = `/api/documents/${document.id}/file`;
   currentPageRef.current = pageNumber;
   currentZoomRef.current = zoom;
@@ -409,7 +411,7 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
   };
 
 
-  return <div ref={summaryHost} style={{'--summary-panel-width': `${summaryResize.width}px`} as CSSProperties} data-zoom={zoom.toFixed(3)} className={`pdf-reader original-reader ${toolbarCollapsed?'toolbar-is-collapsed':''} ${paperTone ? 'paper-tone' : ''} ${sidebarMode ? 'side-panel-open' : ''} ${sidebarMode === 'summary' ? 'summary-panel-open' : ''} ${notePanelOpen ? 'note-panel-open' : ''}`}>
+  return <div onPointerDownCapture={activateInk} onFocusCapture={activateInk} ref={summaryHost} style={{'--summary-panel-width': `${summaryResize.width}px`} as CSSProperties} data-zoom={zoom.toFixed(3)} className={`pdf-reader original-reader ${toolbarCollapsed?'toolbar-is-collapsed':''} ${paperTone ? 'paper-tone' : ''} ${sidebarMode ? 'side-panel-open' : ''} ${sidebarMode === 'summary' ? 'summary-panel-open' : ''} ${notePanelOpen ? 'note-panel-open' : ''}`}>
     {outlineEditorOpen && <OutlineEditor documentId={document.id} onClose={()=>setOutlineEditorOpen(false)} onSaved={setOutline}/>}
     <div ref={toolbarRef} className="reader-toolbar original-toolbar">
       <div className="reader-book-heading">
@@ -443,19 +445,6 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
         </div></details>
       </div>
     </div>
-    {annotationToolbarOpen && !toolbarCollapsed && <div className="annotation-toolbar annotation-input-tools" aria-label="PDF 标注工具">
-      <button onClick={()=>setInkMarksOpen(value=>!value)}>标记列表</button>
-      <button className={annotationTool === 'pen' ? 'active' : ''} onClick={() => setAnnotationTool('pen')}>画笔</button>
-      <button className={annotationTool === 'marker' ? 'active' : ''} onClick={() => setAnnotationTool('marker')}>荧光笔</button>
-      <button className={annotationTool === 'eraser' ? 'active' : ''} onClick={() => setAnnotationTool('eraser')}>橡皮擦</button>
-      <span className="annotation-colors">{(['black', 'red', 'blue', 'pink', 'green', 'yellow'] as Highlight['color'][]).map(color => <button key={color} className={`color ${color} ${annotationColor === color ? 'selected' : ''}`} aria-label={`选择${color}标注色`} onClick={() => setAnnotationColor(color)}/>)}</span>
-      <label>粗细<input type="range" min="2" max="16" value={Math.round(annotationWidth * 1000)} onChange={event => setAnnotationWidth(Number(event.target.value) / 1000)}/></label>
-      <label>橡皮大小<input aria-label="橡皮大小" type="range" min="8" max="80" step="2" value={eraserSize} onChange={event => setEraserSize(Number(event.target.value))}/><output>{eraserSize}px</output></label>
-      <label className="pen-only" title="仅接受手写笔和鼠标，触摸不写画"><input type="checkbox" checked={penOnly} onChange={event => setPenOnly(event.target.checked)}/>仅手写笔</label>
-      <button disabled={!annotationUndoDepth} title="撤销标注（Ctrl+Z）" onClick={() => void undoAnnotation()}>撤销 Ctrl+Z</button>
-      <button onClick={() => setAnnotationToolbarOpen(false)}>收起手写面板</button>
-      <button onClick={() => {setAnnotationTool(null); setAnnotationDraft(null); setAnnotationToolbarOpen(false);}}>完成</button>
-    </div>}
     {inkMarksOpen && <InkMarkPanel key={`ink-marks:${document.id}`} marks={inkMarks} onClose={()=>setInkMarksOpen(false)} onRename={renameMark} onDelete={removeMark} onJump={mark=>{changePage(mark.page);setInkMarksOpen(false);}}/>}
     {searchOpen && <div className="search-panel">
       <header><strong>书内搜索</strong><button aria-label="关闭搜索" onClick={() => {cancelSearch(); setSearchOpen(false);}}>×</button></header>
@@ -478,7 +467,7 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
       <header><nav><button className={sidebarMode === 'pages' ? 'active' : ''} aria-selected={sidebarMode === 'pages'} onClick={() => setSidebarMode('pages')}>页面</button><button className={sidebarMode === 'outline' ? 'active' : ''} aria-selected={sidebarMode === 'outline'} onClick={() => setSidebarMode('outline')}>目录</button><button onClick={() => setSidebarMode('summary')}>总结</button></nav><span>{sidebarMode === 'pages' ? `${pageNumber} / ${pdf.numPages}` : `${outline.length} 项`}</span><button className="side-panel-collapse" aria-label="收起页面与目录导航" onClick={() => setSidebarMode(null)}>‹</button></header>
       {sidebarMode === 'pages' ? <div className="thumbnail-list" ref={thumbnailListRef}>{Array.from({length: pdf.numPages}, (_, index) => <PdfThumbnail key={index + 1} pdf={pdf} pageNumber={index + 1} current={pageNumber === index + 1} marked={highlights.some(item => item.page_number === index + 1 && item.rects.length === 0)} scrollRoot={thumbnailListRef} onSelect={changePage} onToggleMark={page => void togglePageMark(page)}/>)}</div> : <div className="side-outline-list"><button onClick={()=>setOutlineEditorOpen(true)}>{outline.length ? '编辑 / 校对目录' : 'AI生成 / 人工编写目录'}</button>{outline.map((item, index) => <button key={`${item.title}-${index}`} style={{paddingLeft: `${12 + item.depth * 14}px`}} aria-current={item.page === pageNumber ? 'page' : undefined} onClick={() => changePage(item.page)}><span>{item.title}</span><small>{item.page}</small></button>)}{!outline.length && <p>原文没有电子目录，可用AI生成草稿并人工校对。</p>}</div>}
     </aside>}
-    {pdf && <ReaderSummaries key={document.id} active={sidebarMode === 'summary'} resize={summaryResize} page={pageNumber} summaries={chapterSummaries} draftModel={draftModel} inkTools={{annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly}} onClose={() => setSidebarMode(null)} onPages={() => setSidebarMode('pages')} onOutline={() => setSidebarMode('outline')} onJump={page => {setSummaryReturn(true); changePage(page); setSidebarMode(null);}}/>}
+    {pdf && <ReaderSummaries documentId={document.id} key={document.id} active={sidebarMode === 'summary'} resize={summaryResize} page={pageNumber} summaries={chapterSummaries} draftModel={draftModel} inkTools={{palmProtection,setPalmProtection,annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly}} onClose={() => setSidebarMode(null)} onPages={() => setSidebarMode('pages')} onOutline={() => setSidebarMode('outline')} onJump={page => {setSummaryReturn(true); changePage(page); setSidebarMode(null);}}/>}
     {notePanelOpen && <aside className="reader-note-panel" aria-label="页边便签">
       <header><div><small>PDF 第 {pageNumber} 页</small><strong>页边便签</strong></div><button aria-label="关闭便签栏" onClick={() => setNotePanelOpen(false)}>×</button></header>
       <StickyNoteEditor key={`${document.id}-${pageNumber}`} onSave={async(content,files)=>{if(onCreatePageNote)await onCreatePageNote(pageNumber,content,files);}}/>

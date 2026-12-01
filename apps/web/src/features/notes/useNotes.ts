@@ -1,10 +1,18 @@
 import {useDocumentScope} from '../../shared/useDocumentScope';
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {Note, DocumentRecord, createNote, deleteNote, updateNote, saveStickyNote} from '../../api';
 
 export function useNotes(activeDocument: DocumentRecord | null, currentPage: number, excerpt: string, setError: (message: string) => void) {
   const capture = useDocumentScope(activeDocument?.id);
   const [notes, setNotes] = useState<Note[]>([]);
+  useEffect(() => {
+    const saved = (event: Event) => {
+      const note = (event as CustomEvent<Note>).detail;
+      if (note?.document_id === activeDocument?.id) setNotes(items => items.map(item => item.id === note.id ? note : item));
+    };
+    window.addEventListener('note-image-saved', saved);
+    return () => window.removeEventListener('note-image-saved', saved);
+  }, [activeDocument?.id]);
   const [noteDraft, setNoteDraft] = useState('');
   const [noteTitle, setNoteTitle] = useState('');
   const [noteTags, setNoteTags] = useState('');

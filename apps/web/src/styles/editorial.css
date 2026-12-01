@@ -1446,3 +1446,26 @@ white-space:nowrap}
 
 .chapter-summary-error,.task-card>p,.error-text{
 overflow-wrap:anywhere}
+
+
+.practice-categories { padding: 12px 16px; border-bottom: 1px solid var(--line, #d5dace); }
+.practice-categories label, .flashcard-category { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.practice-categories select { flex: 1; min-width: 0; max-width: 100%; }
+.practice-categories form { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
+.practice-categories input { min-width: 100px; flex: 1; max-width: 100%; }
+.practice-categories button, .practice-categories select, .flashcard-category select { min-height: 40px; touch-action: manipulation; }
+.flashcard-category { font-size: .85em; margin: 8px 0; }
+.flashcard-category select { min-width: 0; flex: 1; max-width: 100%; }
+
+
+.practice-navigation { flex: none; padding: 10px 16px; border-bottom: 1px solid var(--line, #d5dace); }
+.practice-navigation input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 40px; }
+.practice-navigation > div { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: .85em; }
+.practice-view-toggle { display: flex; flex-wrap: wrap; gap: 4px; }
+.practice-view-toggle button { min-height: 40px; padding: 6px 10px; touch-action: manipulation; }
+.practice-view-toggle button[aria-pressed="true"] { background: #e6eddf; border-color: #78917e; color: #345944; }
+.compact-question-list { gap: 0; }
+.compact-question-list .flashcard { border: 0; border-bottom: 1px solid #cbd5c6; border-radius: 0; padding: 12px 4px; background: transparent; box-shadow: none; gap: 6px; }
+.compact-question-list .flashcard .flashcard-question { order: -1; font-weight: 600; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.compact-question-list .flashcard-category { margin: 0; }
+.compact-question-list .flashcard small { font-size: .8em; }

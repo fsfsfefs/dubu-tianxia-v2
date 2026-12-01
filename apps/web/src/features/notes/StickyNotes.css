@@ -2,3 +2,13 @@
 .pdf-margin{position:absolute;top:0;bottom:0;background:transparent;text-align:center}.pdf-margin-left{right:100%}.pdf-margin-right{left:100%}.pdf-margin.annotation-enabled{outline:1px dashed #9aab9744;background:#f7f7f133}.pdf-margin>small{position:absolute;top:8px;left:0;right:0;font-size:11px;color:#80917b;pointer-events:none}.pdf-margin .annotation-layer{overflow:hidden}
 
 .pdf-margin .annotation-stroke{vector-effect:none}
+
+.sticky-images>button{display:block;padding:0;background:transparent;border:0;cursor:zoom-in;max-width:100%}
+.sticky-image-drafts img{cursor:zoom-in}
+.note-image-modal{position:fixed;inset:3vh max(56px,3vw);z-index:10000;display:flex;flex-direction:column;gap:8px;padding:14px;background:#faf9f0;border:1px solid #78917a;box-shadow:0 0 0 4vw #182b2580;color:#294634}
+.note-image-modal header,.note-image-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.note-image-modal header{justify-content:space-between}
+.note-image-modal button{min-height:36px;padding:5px 10px;border:1px solid #8ca28e;background:#f0f5e9;color:#294634}.note-image-modal button[aria-pressed=true]{background:#315c42;color:white}
+.note-image-modal button:disabled{opacity:.5}.note-image-modal p{font-size:12px;margin:0}.note-image-modal [role=alert]{color:#a33127}.note-image-tools input[type=range]{width:95px}.note-image-tools label{display:flex;gap:4px;align-items:center}
+.note-image-scroll{flex:1;min-height:0;overflow:auto;background:#dfe3d9;overscroll-behavior:contain}
+.note-image-sheet{position:relative;max-width:none;touch-action:none;user-select:none;background:white;cursor:crosshair}
+.note-image-sheet>img{display:block;width:100%;height:100%;max-width:none;max-height:none;pointer-events:none}.note-image-sheet>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}

@@ -19,6 +19,8 @@ export function usePanelLayout() {
   const [excerptHeight, setExcerptHeight] = useState(() => storedPanelSize('reader-layout-excerpt-height', 150));
   const [composerHeight, setComposerHeight] = useState(() => storedPanelSize('reader-layout-composer-height', 92));
   const [assistantSetupCollapsed, setAssistantSetupCollapsed] = useState(() => storedPanelCollapsed('reader-layout-setup-collapsed'));
+  const [practiceToolsCollapsed, setPracticeToolsCollapsed] = useState(() => storedPanelCollapsed('reader-layout-practice-tools-collapsed'));
+  useEffect(() => {window.localStorage.setItem('reader-layout-practice-tools-collapsed', String(practiceToolsCollapsed));}, [practiceToolsCollapsed]);
   const [questionContextCollapsed, setQuestionContextCollapsed] = useState(() => storedPanelCollapsed('reader-layout-context-collapsed'));
   const [excerptPanelCollapsed, setExcerptPanelCollapsed] = useState(() => storedPanelCollapsed('reader-layout-excerpt-collapsed'));
   useEffect(() => { window.localStorage.setItem('reader-layout-assistant-width', String(assistantWidth)); }, [assistantWidth]);
@@ -65,5 +67,5 @@ export function usePanelLayout() {
     window.addEventListener('pointercancel', onEnd);
   };
 
-  return {assistantWidth, setAssistantWidth, excerptHeight, setExcerptHeight, composerHeight, setComposerHeight, assistantSetupCollapsed, setAssistantSetupCollapsed, questionContextCollapsed, setQuestionContextCollapsed, excerptPanelCollapsed, setExcerptPanelCollapsed, resizePanelByKeyboard, beginPanelResize};
+  return {practiceToolsCollapsed, setPracticeToolsCollapsed, assistantWidth, setAssistantWidth, excerptHeight, setExcerptHeight, composerHeight, setComposerHeight, assistantSetupCollapsed, setAssistantSetupCollapsed, questionContextCollapsed, setQuestionContextCollapsed, excerptPanelCollapsed, setExcerptPanelCollapsed, resizePanelByKeyboard, beginPanelResize};
 }

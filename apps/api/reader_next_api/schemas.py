@@ -237,3 +237,12 @@ class InkMarkInput(BaseModel):
     member_ids: list[str] = Field(min_length=1, max_length=10000)
     region_id: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9:_-]+$")
     name: str = Field(default="", max_length=120)
+
+
+class FlashcardCategoryInput(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    new_name: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class FlashcardMoveInput(BaseModel):
+    category: str = Field(default="", max_length=80)

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+import httpx
 import json
 import re
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
-from ..schemas import StickyNoteInput, InkMarkInput, MAX_FLASHCARD_QUESTION_LENGTH
+from ..schemas import FlashcardCategoryInput, FlashcardMoveInput, StickyNoteInput, InkMarkInput, MAX_FLASHCARD_QUESTION_LENGTH
 from ..ink_marks import change_ink_mark
 from ..note_images import MAX_NOTE_IMAGES
 
@@ -15,6 +17,9 @@ from ..providers import provider_error_message
 
 from ..schemas import ChapterSummarySaveInput, FlashcardGenerateInput, FlashcardInput, FlashcardReviewInput, FlashcardUpdateInput, HighlightInput, HighlightUpdateInput, LearningStructureImportInput, NoteInput, NoteUpdateInput, SummaryCheckpointInput
 from ..runtime import Runtime
+
+
+FLASHCARD_GENERATION_TIMEOUT = 300
 
 
 def parse_generated_flashcards(raw: str, count: int | None=None, *, source: str = '') -> list[dict]:
@@ -188,6 +193,18 @@ def create_router(runtime: Runtime) -> APIRouter:
         except LookupError as error:
             raise HTTPException(404,str(error)) from error
 
+    @router.post('/api/documents/{document_id}/notes/{note_id}/images/{image_id}/annotations')
+    async def annotate_note_image(document_id: str, note_id: str, image_id: str, file: UploadFile=File(...)):
+        data = await file.read(MAX_NOTE_IMAGES + 1)
+        if len(data) > MAX_NOTE_IMAGES:
+            raise HTTPException(413, "标注图片不能超过20MB。")
+        try:
+            return {"note": runtime.repository.append_note_image_annotation(document_id, note_id, image_id, data)}
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
     @router.get('/api/documents/{document_id}/notes')
     def document_notes(document_id: str) -> dict:
         try:
@@ -234,6 +251,48 @@ def create_router(runtime: Runtime) -> APIRouter:
         except LookupError as error:
             raise HTTPException(404, str(error)) from error
 
+    @router.get('/api/documents/{document_id}/flashcard-categories')
+    def card_categories(document_id: str):
+        try:
+            return {'categories': runtime.repository.list_flashcard_categories(document_id)}
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+
+    @router.post('/api/documents/{document_id}/flashcard-categories')
+    def create_card_category(document_id: str, payload: FlashcardCategoryInput):
+        try:
+            return runtime.repository.create_flashcard_category(document_id, payload.name)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @router.post('/api/documents/{document_id}/flashcard-categories/rename')
+    def rename_card_category(document_id: str, payload: FlashcardCategoryInput):
+        try:
+            if payload.new_name is None:
+                raise ValueError('请输入新的分类名称。')
+            return runtime.repository.rename_flashcard_category(document_id, payload.name, payload.new_name)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @router.post('/api/documents/{document_id}/flashcard-categories/delete')
+    def delete_card_category(document_id: str, payload: FlashcardCategoryInput):
+        try:
+            runtime.repository.delete_flashcard_category(document_id, payload.name)
+            return {'deleted': True}
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+
+    @router.put('/api/documents/{document_id}/flashcards/{card_id}/category')
+    def move_card(document_id: str, card_id: str, payload: FlashcardMoveInput):
+        try:
+            return {'flashcard': runtime.repository.move_flashcard(document_id, card_id, payload.category)}
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+
     @router.get('/api/documents/{document_id}/flashcards')
     def document_flashcards(document_id: str) -> dict:
         try:
@@ -242,7 +301,7 @@ def create_router(runtime: Runtime) -> APIRouter:
             raise HTTPException(404, str(error)) from error
 
     @router.post('/api/documents/{document_id}/flashcards/generate', status_code=201)
-    async def generate_flashcards(document_id: str, payload: FlashcardGenerateInput) -> dict:
+    async def generate_flashcards(document_id: str, payload: FlashcardGenerateInput, request: Request) -> dict:
         try:
             runtime.repository.document_path(document_id)
             profile = runtime.repository.profile(payload.profile_id)
@@ -251,15 +310,25 @@ def create_router(runtime: Runtime) -> APIRouter:
         api_key = runtime.credential_store.get(profile.id)
         if not api_key:
             raise HTTPException(409, '该模型配置尚未保存 API Key。')
-        request = f'根据以下教材原文生成 {payload.count} 张互不重复的中文问答卡片' if payload.count is not None else (
+        instruction = f'根据以下教材原文生成 {payload.count} 张互不重复的中文问答卡片' if payload.count is not None else (
             '识别以下教材原文中的全部问题，按原文顺序逐题返回，不要合并或遗漏。'
             'question 逐字复制该题完整题号、题干、材料、编号陈述和选项，保留原文换行与选项顺序。'
             '每题的简明答案写在 answer 中，解题过程与理由单独写在 explanation 中。'
         )
         try:
-            raw = await runtime.provider.complete(profile, api_key, system='你是教材题目识别与作答助手。只输出 JSON 数组，不要 Markdown。每项包含 question、answer 和 explanation 三个字符串，并保持题目原意。', prompt=f'{request}：\n\n{payload.excerpt}')
+            raw = await asyncio.wait_for(runtime.provider.complete(
+                profile, api_key,
+                system='你是教材题目识别与作答助手。只输出 JSON 数组，不要 Markdown。每项包含 question、answer 和 explanation 三个字符串，并保持题目原意。',
+                prompt=f'{instruction}：\n\n{payload.excerpt}', timeout=FLASHCARD_GENERATION_TIMEOUT,
+            ), timeout=FLASHCARD_GENERATION_TIMEOUT)
+            if await request.is_disconnected():
+                raise HTTPException(499, '识题等待已取消。')
             cards = parse_generated_flashcards(raw, payload.count, source=payload.excerpt if payload.count is None else '')
             saved = runtime.repository.add_flashcards(document_id, payload.page_number, payload.excerpt, cards)
+        except HTTPException:
+            raise
+        except (TimeoutError, httpx.TimeoutException) as error:
+            raise HTTPException(504, '识题模型连接或响应超时，单次最多等待5分钟。请检查模型连接，或减少单次框选的题目后重试。此次识题未保存新卡片。') from error
         except (ValueError, json.JSONDecodeError) as error:
             raise HTTPException(502, str(error)) from error
         except Exception as error:

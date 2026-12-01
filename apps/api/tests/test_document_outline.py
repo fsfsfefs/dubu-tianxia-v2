@@ -151,3 +151,66 @@ def test_outline_timeout_preserves_learning_data_and_does_not_retry(setup, monke
         assert cancelled == [True]
     assert client.get(url).json() == before
     assert runtime.repository.list_chapter_summaries(doc)[0]["content"] == "保留正文"
+
+
+@pytest.mark.parametrize('incomplete', [False, True])
+def test_outline_responses_fix_does_not_save_partial_drafts_or_retry(setup, incomplete):
+    import httpx
+    from reader_next_api.providers import OpenAICompatibleProvider
+    client,runtime,doc,_,_=setup
+    runtime.repository.save_profile(ModelProfile('ark','Ark','https://ark.cn-beijing.volces.com/api/v3/responses','doubao-seed-evolving',max_tokens=8000))
+    runtime.repository.save_chapter_summary(doc,doc+':__book__','全书',1,4,0,'已有总结保留')
+    output='[{"title":"知识表示","page":1,"depth":0}]'
+    body=[]
+    class ModelClient:
+        async def post(self,url,**kwargs):
+            body.append(kwargs['json'])
+            payload={'output_text':'','status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':output}]}]}
+            if incomplete:
+                payload.update(status='incomplete',incomplete_details={'reason':'max_output_tokens'})
+            return httpx.Response(200,json=payload,request=httpx.Request('POST',url))
+    runtime.provider=OpenAICompatibleProvider(ModelClient())
+    url=f'/api/documents/{doc}/outline'
+    result=client.post(url+'/generate',json={'profile_id':'ark'})
+    assert len(body)==1 and body[0]['thinking']=={'type':'disabled'}
+    assert body[0]['max_output_tokens']==8000
+    assert runtime.repository.profile('ark').max_tokens==8000
+    if incomplete:
+        assert result.status_code==502 and 'max_output_tokens' in result.json()['detail']
+    else:
+        assert result.status_code==200 and result.json()['outline'][0]['title']=='知识表示'
+    assert runtime.repository.get_imported_outline(doc)==[]
+    assert runtime.repository.list_chapter_summaries(doc)[0]['content']=='已有总结保留'
+
+
+@pytest.mark.parametrize('rows', [
+    [{'title':'后章','page':3,'depth':0},{'title':'先章','page':1,'depth':0},{'title':'同页小节','page':1,'depth':1}],
+    [{'title':'首项跳级','page':1,'depth':2},{'title':'下一章','page':3,'depth':0}],
+])
+def test_invalid_order_or_depth_is_editable_draft_but_cannot_be_saved(setup, rows):
+    client,runtime,doc,_,_=setup
+    attempts=[]
+    async def complete(*args,**kwargs):
+        attempts.append(kwargs)
+        return json.dumps(rows)
+    runtime.provider.complete=complete
+    runtime.repository.save_chapter_summary(doc,doc+':__book__','全书',1,4,0,'原总结保留')
+    url=f'/api/documents/{doc}/outline'
+    before=client.get(url).json()
+    response=client.post(url+'/generate',json={'profile_id':'test'})
+    assert response.status_code==200 and response.json()['generated']
+    draft=response.json()
+    assert draft['outline']==rows and draft['revision']==before['revision']
+    assert '草稿需要校对' in draft['message'] and len(attempts)==1
+    assert runtime.repository.get_imported_outline(doc)==[]
+    assert client.put(url,json={'outline':rows,'expected_revision':draft['revision']}).status_code==422
+    corrected=sorted([dict(row,depth=0) for row in rows],key=lambda row:row['page'])
+    saved=client.put(url,json={'outline':corrected,'expected_revision':draft['revision']})
+    assert saved.status_code==200 and saved.json()['outline']==corrected
+    assert runtime.repository.list_chapter_summaries(doc)[0]['content']=='原总结保留'
+
+
+def test_draft_parser_still_rejects_unsafe_shape_and_out_of_range_pages():
+    for raw in ['broken','[{"title":"x","page":90,"depth":0}]','[{"title":"x","page":true,"depth":0}]','[{"title":"x","page":1,"depth":21}]']:
+        with pytest.raises(ValueError):
+            parse_outline(raw,4,draft=True)

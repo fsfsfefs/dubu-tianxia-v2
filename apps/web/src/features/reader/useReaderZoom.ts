@@ -1,3 +1,4 @@
+import {pointerControl} from './pointerControls';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {RefObject,Dispatch,SetStateAction} from 'react';
 import {penInContact} from './annotationInput';
@@ -116,6 +117,7 @@ export function useReaderZoom(options:Options){
   };
   const down=(event:PointerEvent)=>{
    stopMomentum();
+   if (pointerControl(event.target)) return;
    if(event.pointerType==='pen'){trackPen(event);return;}
    if(event.pointerType==='mouse' && event.button===2){
     stopEvent(event);
@@ -138,6 +140,7 @@ export function useReaderZoom(options:Options){
    }
   };
   const move=(event:PointerEvent)=>{
+   if (pointerControl(event.target) && !contacts.has(event.pointerId) && !pens.has(event.pointerId) && mousePan?.id !== event.pointerId) return;
    if(event.pointerType==='pen'){trackPen(event);return;}
    if(event.pointerType==='mouse' && mousePan?.id===event.pointerId){
     stopEvent(event);
@@ -175,6 +178,7 @@ export function useReaderZoom(options:Options){
    stopEvent(event);pan(contact,horizontal,dy);
   };
   const end=(event:PointerEvent)=>{
+   if (pointerControl(event.target) && !contacts.has(event.pointerId) && !pens.has(event.pointerId) && mousePan?.id !== event.pointerId) return;
    if(event.pointerType==='pen'){pens.delete(event.pointerId);return;}
    if(event.pointerType==='mouse' && mousePan?.id===event.pointerId){stopEvent(event);stopMousePan();return;}
    if(event.pointerType!=='touch')return;

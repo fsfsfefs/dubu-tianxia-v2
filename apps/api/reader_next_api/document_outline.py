@@ -5,7 +5,7 @@ from pypdf import PdfReader
 from .compatibility import _pdf_outline
 
 
-def validate_outline(items, page_count):
+def validate_outline(items, page_count, *, draft=False):
     if not isinstance(items, list) or not 1 <= len(items) <= 1000:
         raise ValueError("目录需包含1—1000项。")
     result = []
@@ -19,9 +19,9 @@ def validate_outline(items, page_count):
             raise ValueError(f"章节页码必须在1—{page_count}之间，使用PDF实际页码。")
         if type(depth) is not int or not 0 <= depth <= 20:
             raise ValueError("章节层级需在0—20之间。")
-        if (not result and depth != 0) or (result and depth > result[-1]["depth"] + 1):
+        if not draft and ((not result and depth != 0) or (result and depth > result[-1]["depth"] + 1)):
             raise ValueError("首项层级必须为0，后续层级不能跳级。")
-        if result and page < result[-1]["page"]:
+        if not draft and result and page < result[-1]["page"]:
             raise ValueError("目录页码必须按阅读顺序排列，可用上移/下移校对。")
         result.append({"title": title.strip(), "page": page, "depth": depth})
     return result
@@ -60,7 +60,7 @@ def outline_evidence(repository, document_id):
     return "\n".join(parts), count, count - readable
 
 
-def parse_outline(raw, page_count):
+def parse_outline(raw, page_count, *, draft=False):
     start, end = raw.find("["), raw.rfind("]")
     if start < 0 or end <= start:
         raise ValueError("模型没有返回目录数组，请重新生成或人工编辑。")
@@ -68,4 +68,4 @@ def parse_outline(raw, page_count):
         parsed = json.loads(raw[start:end + 1])
     except json.JSONDecodeError as error:
         raise ValueError("模型返回的目录JSON不完整，请重新生成或人工编辑。") from error
-    return validate_outline(parsed, page_count)
+    return validate_outline(parsed, page_count, draft=draft)

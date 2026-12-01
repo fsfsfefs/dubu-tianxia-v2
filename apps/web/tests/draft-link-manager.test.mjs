@@ -1,0 +1,24 @@
+import {test,afterEach} from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import {JSDOM} from 'jsdom';
+const dom=new JSDOM('<html><body></body></html>',{url:'http://localhost/'});
+globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.HTMLElement=dom.window.HTMLElement;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;};
+const {render,fireEvent,cleanup}=await import('@testing-library/react');
+const {DraftLinkManager}=await import('../.tmp/tests/features/overview/DraftLinkManager.js');
+afterEach(cleanup);
+test('a large all-page list opens in a portal and can search, locate and edit an off-page link',()=>{
+ const links=Array.from({length:200},(_,index)=>({id:String(index),anchor:index+1,page:index+8,label:index===123?'唯一关键词':'跳转'+index}));
+ const actions=[];
+ const ui=render(React.createElement(DraftLinkManager,{links,busy:false,error:'',onClose:()=>actions.push('close'),onLocate:link=>actions.push(['locate',link.anchor]),onEdit:link=>actions.push(['edit',link.id]),onJump:link=>actions.push(['jump',link.page]),onDelete:link=>actions.push(['delete',link.id])}));
+ assert.equal(ui.container.querySelector('dialog'),null);assert.ok(document.body.querySelector('dialog[open]'));
+ assert.equal(ui.getAllByRole('listitem').length,200);
+ fireEvent.change(ui.getByLabelText('搜索跳转名称或页码'),{target:{value:'唯一关键词'}});
+ assert.equal(ui.getAllByRole('listitem').length,1);
+ fireEvent.click(ui.getByRole('button',{name:'定位',exact:true}));fireEvent.click(ui.getByRole('button',{name:'编辑',exact:true}));fireEvent.click(ui.getByRole('button',{name:'跳转',exact:true}));
+ assert.deepEqual(actions,[['locate',124],['edit','123'],['jump',131]]);
+ fireEvent.change(ui.getByLabelText('搜索跳转名称或页码'),{target:{value:'没有这个名称'}});
+ assert.ok(ui.getByText('没有匹配的跳转。'));fireEvent.click(ui.getByLabelText('关闭跳转管理'));assert.equal(actions.at(-1),'close');
+});

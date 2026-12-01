@@ -1,18 +1,19 @@
+import {useInkControl} from './sharedInk';
+import {useWritingProtection} from './writingProtection';
 import {buildInkMarks,regionTags,type InkMark} from './inkMarks';
 import {marginInkForCanvas,MARGIN_METRIC_TAG,inkSurface,surfaceTags,type InkSurface} from './inkSurface';
 import {useEffect, useRef, useState} from 'react';
 import {createHighlight, deleteHighlight, updateHighlight, renameInkMark, deleteInkMark, type Highlight, type HighlightRect} from '../../api';
 import type {Dispatch, SetStateAction} from 'react';
-import type {AnnotationTool, AnnotationPoint, AnnotationDraft, AnnotationUndoAction, SelectionState} from '../../PdfPages';
+import type {AnnotationPoint, AnnotationDraft, AnnotationUndoAction, SelectionState} from '../../PdfPages';
 import {useDocumentScope} from '../../shared/useDocumentScope';
 import {eraseInk} from './eraseInk';
-import {readAnnotationInput, saveAnnotationInput} from './annotationInput';
 import type {InkStyle} from './AnnotationLayer';
 const INK_TAG = '__ink__';
 const PENDING_INK_PREFIX = 'pending-ink-';
 type InkStorage = {create: typeof createHighlight; remove: typeof deleteHighlight};
 export type ReaderInkTools = Pick<ReturnType<typeof useAnnotations>,
-  'annotationTool' | 'annotationColor' | 'annotationWidth' | 'eraserSize' | 'penOnly' |
+  'annotationTool' | 'annotationColor' | 'annotationWidth' | 'eraserSize' | 'penOnly' | 'palmProtection' | 'setPalmProtection' |
   'setAnnotationTool' | 'setAnnotationColor' | 'setAnnotationWidth' | 'setEraserSize' | 'setPenOnly'>;
 
 export function useAnnotations(document: {id: string}, highlights: Highlight[], setHighlights: Dispatch<SetStateAction<Highlight[]>>, setError: (message: string) => void, storage?: InkStorage) {
@@ -33,15 +34,15 @@ export function useAnnotations(document: {id: string}, highlights: Highlight[], 
     inkQueue.current = task.catch(() => undefined);
     return task;
   };
-  const [annotationTool, setAnnotationTool] = useState<AnnotationTool>(null);
-  const [annotationColor, setAnnotationColor] = useState<Highlight['color']>('blue');
-  const [annotationWidth, setAnnotationWidth] = useState(.004);
-  const [inputDefaults] = useState(readAnnotationInput);
-  const [eraserSize, setEraserSize] = useState(inputDefaults.eraserSize);
-  const [penOnly, setPenOnly] = useState(inputDefaults.penOnly);
-  useEffect(() => {saveAnnotationInput(eraserSize, penOnly);}, [eraserSize, penOnly]);
+  const [annotationTool, setAnnotationTool] = useInkControl('annotationTool');
+  const [annotationColor, setAnnotationColor] = useInkControl('annotationColor');
+  const [annotationWidth, setAnnotationWidth] = useInkControl('annotationWidth');
+  const [eraserSize, setEraserSize] = useInkControl('eraserSize');
+  const [palmProtection, setPalmProtection] = useInkControl('palmProtection');
+  const [penOnly, setPenOnly] = useInkControl('penOnly');
+  useWritingProtection(Boolean(annotationTool) && palmProtection);
   const [annotationDraft, setAnnotationDraft] = useState<AnnotationDraft | null>(null);
-  const [annotationToolbarOpen, setAnnotationToolbarOpen] = useState(false);
+  const [annotationToolbarOpen, setAnnotationToolbarOpen] = useInkControl('annotationToolbarOpen');
   const [annotationUndoDepth, setAnnotationUndoDepth] = useState(0);
   const [highlightQuery, setHighlightQuery] = useState('');
   const [editingHighlight, setEditingHighlight] = useState<string | null>(null);
@@ -243,20 +244,7 @@ export function useAnnotations(document: {id: string}, highlights: Highlight[], 
     } catch (reason) { if (valid()) setError(reason instanceof Error ? reason.message : '整页星标更新失败'); }
   };
 
-  useEffect(() => {
-    if (!annotationTool || storage) return;
-    const handleUndoShortcut = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.matches('input, textarea, [contenteditable="true"]')) return;
-      if (event.ctrlKey && !event.shiftKey && event.key.toLocaleLowerCase() === 'z') {
-        event.preventDefault();
-        void undoAnnotation();
-      }
-    };
-    window.addEventListener('keydown', handleUndoShortcut);
-    return () => window.removeEventListener('keydown', handleUndoShortcut);
-  }, [document.id, annotationTool, annotationUndoDepth]);
-  return {renameMark,removeMark,annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly, annotationDraft, setAnnotationDraft, annotationToolbarOpen, setAnnotationToolbarOpen, annotationUndoDepth,
+  return {palmProtection,setPalmProtection,renameMark,removeMark,annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly, annotationDraft, setAnnotationDraft, annotationToolbarOpen, setAnnotationToolbarOpen, annotationUndoDepth,
     highlightQuery, setHighlightQuery, editingHighlight, setEditingHighlight, highlightComment, setHighlightComment, highlightTags, setHighlightTags,
     saveTextHighlight, recolorHighlight, saveHighlightDetails, removeHighlight, saveInkAnnotation, eraseInkAt, undoAnnotation, togglePageMark};
 }

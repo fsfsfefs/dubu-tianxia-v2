@@ -255,6 +255,67 @@ class LearningRepository:
         return next(note for note in self.list_notes(document_id) if note["id"]==row["id"])
 
 
+    def list_flashcard_categories(self, document_id):
+        self.document_path(document_id)
+        with self.connect() as connection:
+            return [dict(row) for row in connection.execute(
+                "SELECT * FROM flashcard_categories WHERE document_id=? ORDER BY created_at, rowid", (document_id,))]
+
+    @staticmethod
+    def _category_name(name):
+        name = name.strip()
+        if not name or len(name) > 80:
+            raise ValueError("分类名称须为1至80个字符。")
+        return name
+
+    def create_flashcard_category(self, document_id, name):
+        self.document_path(document_id)
+        name = self._category_name(name)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute("SELECT 1 FROM flashcard_categories WHERE document_id=? AND name=?", (document_id, name)).fetchone():
+                raise ValueError("已有同名分类。")
+            connection.execute("INSERT INTO flashcard_categories(document_id,name) VALUES (?,?)", (document_id,name))
+        return {"name": name, "document_id": document_id}
+
+    def rename_flashcard_category(self, document_id, name, new_name):
+        self.document_path(document_id)
+        new_name = self._category_name(new_name)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            source = connection.execute("SELECT name FROM flashcard_categories WHERE document_id=? AND name=?", (document_id,name)).fetchone()
+            if not source:
+                raise LookupError("分类不存在。")
+            if connection.execute("SELECT 1 FROM flashcard_categories WHERE document_id=? AND name=? AND name<>?", (document_id,new_name,name)).fetchone():
+                raise ValueError("已有同名分类。")
+            connection.execute("UPDATE flashcard_categories SET name=? WHERE document_id=? AND name=?", (new_name,document_id,name))
+            connection.execute("UPDATE flashcards SET category=? WHERE document_id=? AND category=?", (new_name,document_id,source['name']))
+        return {"name": new_name, "document_id": document_id}
+
+    def delete_flashcard_category(self, document_id, name):
+        self.document_path(document_id)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            source = connection.execute("SELECT name FROM flashcard_categories WHERE document_id=? AND name=?", (document_id,name)).fetchone()
+            if not source:
+                raise LookupError("分类不存在。")
+            connection.execute("UPDATE flashcards SET category='' WHERE document_id=? AND category=?", (document_id,source['name']))
+            connection.execute("DELETE FROM flashcard_categories WHERE document_id=? AND name=?", (document_id,name))
+
+    def move_flashcard(self, document_id, card_id, category):
+        self.document_path(document_id)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if category:
+                target = connection.execute("SELECT name FROM flashcard_categories WHERE document_id=? AND name=?", (document_id,category)).fetchone()
+                if not target:
+                    raise LookupError("目标分类不存在。")
+                category = target['name']
+            cursor = connection.execute("UPDATE flashcards SET category=? WHERE document_id=? AND id=?", (category,document_id,card_id))
+            if not cursor.rowcount:
+                raise LookupError("题目不存在。")
+            return dict(connection.execute("SELECT * FROM flashcards WHERE id=?", (card_id,)).fetchone())
+
     def list_flashcards(self, document_id: str) -> list[dict]:
         self.document_path(document_id)
         with self.connect() as connection:
@@ -404,3 +465,18 @@ class LearningRepository:
             row=connection.execute("SELECT * FROM note_images WHERE document_id=? AND note_id=? AND id=?",(document_id,note_id,image_id)).fetchone()
         if row is None:raise LookupError("便签图片不存在。")
         return dict(row)
+
+    def append_note_image_annotation(self, document_id, note_id, image_id, data):
+        self.document_path(document_id)
+        mime = validate_note_image(data)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            source = connection.execute("SELECT id FROM note_images WHERE document_id=? AND note_id=? AND id=?", (document_id, note_id, image_id)).fetchone()
+            if source is None:
+                raise LookupError("便签图片不存在。")
+            total = connection.execute("SELECT COALESCE(SUM(byte_size),0) FROM note_images WHERE document_id=? AND note_id=?", (document_id, note_id)).fetchone()[0]
+            if total + len(data) > MAX_NOTE_IMAGES:
+                raise ValueError("标注副本与现有图片合计不能超过20MB。")
+            connection.execute("INSERT INTO note_images VALUES(?,?,?,?,?,?)", (str(uuid4()), document_id, note_id, mime, len(data), data))
+            connection.execute("UPDATE notes SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND document_id=?", (note_id, document_id))
+        return next(note for note in self.list_notes(document_id) if note["id"] == note_id)

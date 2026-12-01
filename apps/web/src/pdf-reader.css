@@ -71,3 +71,16 @@
   .original-toolbar .page-controls{justify-self:end}
   .original-toolbar .reader-tools{grid-column:1/-1;justify-content:flex-start}
 }
+
+/* Native scrollbars can bypass DOM pointer cancellation, so remove their hit area
+   while strong writing protection is enabled. Wheel and center-area pans remain. */
+html[data-writing-protected] {overflow:hidden}
+html[data-writing-protected] body {overflow:hidden;overscroll-behavior:none}
+html[data-writing-protected] * {scrollbar-width:none}
+html[data-writing-protected] ::-webkit-scrollbar {width:0;height:0}
+
+.shared-ink-toolbar.annotation-toolbar{position:fixed;top:20px;left:50%;right:auto;transform:translateX(-50%);z-index:11000;width:max-content;max-width:calc(100vw - 112px);flex-wrap:wrap}
+.shared-ink-launcher{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:11000;padding:10px 18px;background:#f7f8ef;border:1px solid #8a9e87;color:#31563d}
+body:has(.shared-ink-toolbar) .note-image-modal{padding-top:180px}
+
+button,a[href],input,select,textarea,label,summary,[role="button"],[role="slider"],[role="separator"]{touch-action:manipulation}

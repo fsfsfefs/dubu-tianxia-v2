@@ -82,3 +82,19 @@ def test_single_book_and_full_backup_preserve_binary_images_and_margin_tags(cont
     root=tmp_path/'full-target';Repository(root);install_full_backup(root,stage)
     target=Repository(root);restored=target.list_notes(doc)[0]
     assert target.note_image(doc,restored['id'],restored['images'][0]['id'])['data']==png()
+
+def test_annotated_image_copy_preserves_source_and_note_and_checks_ownership(context):
+    client, repo, doc, other = context
+    original = post(client, doc, content='保留文字', files=[png()]).json()['note']
+    source = original['images'][0]
+    endpoint = source['url'] + '/annotations'
+    assert client.post(endpoint.replace(doc, other), files={'file': ('copy.png', png(), 'image/png')}).status_code == 404
+    assert client.post(endpoint, files={'file': ('bad.png', b'broken', 'image/png')}).status_code == 422
+    response = client.post(endpoint, files={'file': ('copy.png', png(), 'image/png')})
+    assert response.status_code == 200
+    saved = response.json()['note']
+    assert saved['content'] == '保留文字'
+    assert len(saved['images']) == 2
+    assert source in saved['images']
+    assert client.get(source['url']).content == png()
+    assert len(repo.list_notes(doc)[0]['images']) == 2

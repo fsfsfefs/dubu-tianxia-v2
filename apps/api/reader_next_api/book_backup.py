@@ -17,11 +17,11 @@ from .compatibility import normalize_legacy_chapters
 from .note_images import MAX_NOTE_IMAGES, validate_note_image
 
 FORMAT = "reader-next-book-backup"
-TABLES = ("notes", "note_images", "chat_messages", "saved_chats", "reading_positions", "highlights", "flashcards",
+TABLES = ("notes", "note_images", "chat_messages", "saved_chats", "reading_positions", "highlights", "flashcard_categories", "flashcards",
           "ocr_pages", "summary_gaps", "summary_checkpoints", "chapter_summaries",
           "document_outlines", "background_tasks", "rag_chunks", "chapter_drafts")
 MAX_ARCHIVE = 1024 * 1024 * 1024
-LIMITS = {"manifest.json": 1024 * 1024, "book.json": 128 * 1024 * 1024, "document.pdf": 512 * 1024 * 1024}
+LIMITS = {"manifest.json": 1024 * 1024, "book.json": 512 * 1024 * 1024, "document.pdf": 512 * 1024 * 1024}
 
 
 def digest(path):
@@ -55,7 +55,12 @@ def create_book_backup(repo, document_id, destination, *, summary_profile_id=Non
             row["data_file"]=name
         if not image_payloads:tables.pop("note_images")
         if not tables["saved_chats"]:tables.pop("saved_chats")
+        has_categories = bool(tables["flashcard_categories"])
+        if not has_categories:
+            tables.pop("flashcard_categories")
         for row in tables["flashcards"]:
+            if not row.get("category"):
+                row.pop("category", None)
             if not row["explanation"]:
                 row.pop("explanation")
         has_explanations = any("explanation" in row for row in tables["flashcards"])
@@ -74,8 +79,8 @@ def create_book_backup(repo, document_id, destination, *, summary_profile_id=Non
     raw = json.dumps(metadata, ensure_ascii=False).encode()
     pdf = repo.document_path(document_id)
     if len(raw) > LIMITS["book.json"] or pdf.stat().st_size > LIMITS["document.pdf"]:
-        raise ValueError("单书备份超过限制（PDF512MB，学习数据128MB）。")
-    manifest = {"format": FORMAT, "version": 5 if tables.get("chapter_drafts") else 4 if has_explanations else 3 if tables.get("saved_chats") else 2 if image_payloads else 1, "credentials_included": False, "shared_models_included": False, "created_at": datetime.now(timezone.utc).isoformat(),
+        raise ValueError("单书备份超过限制（PDF512MB，学习数据512MB）。")
+    manifest = {"format": FORMAT, "version": 6 if has_categories else 5 if tables.get("chapter_drafts") else 4 if has_explanations else 3 if tables.get("saved_chats") else 2 if image_payloads else 1, "credentials_included": False, "shared_models_included": False, "created_at": datetime.now(timezone.utc).isoformat(),
                 "files": {"book.json": {"size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()},
                           "document.pdf": {"size": pdf.stat().st_size, "sha256": digest(pdf)}}}
     for name,content in image_payloads.items():
@@ -104,7 +109,7 @@ def inspect_book_backup(path, staging):
             if entry.file_size > LIMITS.get(entry.filename,MAX_NOTE_IMAGES) or entry.flag_bits & 1:
                 raise ValueError("备份文件过大或已加密。")
         manifest = json.loads(archive.read("manifest.json"))
-        if manifest.get("format") != FORMAT or manifest.get("version") not in {1,2,3,4,5}:
+        if manifest.get("format") != FORMAT or manifest.get("version") not in {1,2,3,4,5,6}:
             raise ValueError("请选择受支持的单书完整备份ZIP。")
         if set(manifest.get("files", {})) != names - {"manifest.json"}:
             raise ValueError("备份清单无效。")
@@ -132,7 +137,16 @@ def inspect_book_backup(path, staging):
             raise ValueError("学习数据数量异常。")
         if any(not isinstance(row, dict) or row.get("document_id") != document["id"] for row in rows):
             raise ValueError("备份含有其他教材的数据。")
+    categories = set()
+    for row in data["tables"]["flashcard_categories"]:
+        name = row.get("name")
+        if not isinstance(name, str) or not name.strip() or name != name.strip() or len(name) > 80 or name.lower() in categories:
+            raise ValueError("题目分类无效。")
+        categories.add(name.lower())
     for row in data["tables"]["flashcards"]:
+        category = row.get("category", "")
+        if not isinstance(category, str) or (category and category.lower() not in categories):
+            raise ValueError("题目所属分类不存在。")
         explanation = row.get("explanation", "")
         if not isinstance(explanation, str) or len(explanation) > 12000:
             raise ValueError("答题卡片解释无效。")

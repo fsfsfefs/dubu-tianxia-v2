@@ -39,7 +39,7 @@ class DatabaseRepository:
 
 
     def export_data(self) -> dict:
-        tables = ["folders", "documents", "model_profiles", "notes", "chat_messages", "saved_chats", "reading_positions", "highlights", "flashcards", "ocr_pages", "summary_gaps", "summary_checkpoints", "chapter_summaries", "document_outlines", "rag_chunks", "chapter_drafts"]
+        tables = ["folders", "documents", "model_profiles", "notes", "chat_messages", "saved_chats", "reading_positions", "highlights", "flashcard_categories", "flashcards", "ocr_pages", "summary_gaps", "summary_checkpoints", "chapter_summaries", "document_outlines", "rag_chunks", "chapter_drafts"]
         with self.connect() as connection:
             result = {table: [dict(row) for row in connection.execute(f"SELECT * FROM {table}").fetchall()] for table in tables}
         for item in result["chapter_drafts"]:

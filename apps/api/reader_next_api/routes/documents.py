@@ -45,9 +45,9 @@ def create_router(runtime: Runtime) -> APIRouter:
 
     @router.post('/api/documents', status_code=201)
     async def upload_document(file: UploadFile=File(...)) -> dict:
-        content = await file.read(100 * 1024 * 1024 + 1)
-        if len(content) > 100 * 1024 * 1024:
-            raise HTTPException(413, 'PDF 不能超过 100 MB。')
+        content = await file.read(200 * 1024 * 1024 + 1)
+        if len(content) > 200 * 1024 * 1024:
+            raise HTTPException(413, 'PDF 不能超过 200 MB。')
         try:
             document = runtime.repository.add_document(file.filename or 'document.pdf', content)
         except ValueError as error:
