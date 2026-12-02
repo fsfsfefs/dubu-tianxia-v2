@@ -5,12 +5,35 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 
-from ..schemas import DocumentUpdateInput, FolderInput, FolderMoveInput, OcrPageInput, PositionInput
+from ..schemas import DocumentUpdateInput, FolderInput, FolderMoveInput, OcrPageInput, PositionInput, PageEditInput
 from ..runtime import Runtime
 
 
 def create_router(runtime: Runtime) -> APIRouter:
     router = APIRouter()
+
+    @router.get('/api/documents/{document_id}/pages')
+    def page_revision(document_id: str):
+        import hashlib
+        from pypdf import PdfReader
+        try:
+            path = runtime.repository.document_path(document_id)
+            return {'revision': hashlib.sha256(path.read_bytes()).hexdigest(), 'page_count': len(PdfReader(path).pages)}
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+
+    @router.put('/api/documents/{document_id}/pages')
+    def save_pages(document_id: str, payload: PageEditInput):
+        from ..page_editing import edit_pages
+        try:
+            with runtime.task_manager.edit_book(document_id), runtime.repository.retrieval.lock:
+                return edit_pages(runtime.repository, document_id, payload.expected_revision, payload.pages)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(409, str(error)) from error
 
     @router.get('/api/documents')
     def documents() -> dict:

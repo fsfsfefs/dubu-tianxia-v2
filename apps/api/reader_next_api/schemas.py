@@ -246,3 +246,8 @@ class FlashcardCategoryInput(BaseModel):
 
 class FlashcardMoveInput(BaseModel):
     category: str = Field(default="", max_length=80)
+
+
+class PageEditInput(BaseModel):
+    expected_revision: str = Field(pattern=r'^[a-f0-9]{64}$')
+    pages: list[int | None] = Field(min_length=1, max_length=10000)
