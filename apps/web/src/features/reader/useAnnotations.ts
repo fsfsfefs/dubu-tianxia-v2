@@ -244,7 +244,9 @@ export function useAnnotations(document: {id: string}, highlights: Highlight[], 
     } catch (reason) { if (valid()) setError(reason instanceof Error ? reason.message : '整页星标更新失败'); }
   };
 
-  return {palmProtection,setPalmProtection,renameMark,removeMark,annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly, annotationDraft, setAnnotationDraft, annotationToolbarOpen, setAnnotationToolbarOpen, annotationUndoDepth,
+  const flushAnnotations=()=>inkQueue.current;
+  const resetAnnotationHistory=()=>{annotationUndoStack.current=[];setAnnotationUndoDepth(0);setAnnotationDraft(null);};
+  return {flushAnnotations,resetAnnotationHistory,palmProtection,setPalmProtection,renameMark,removeMark,annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly, annotationDraft, setAnnotationDraft, annotationToolbarOpen, setAnnotationToolbarOpen, annotationUndoDepth,
     highlightQuery, setHighlightQuery, editingHighlight, setEditingHighlight, highlightComment, setHighlightComment, highlightTags, setHighlightTags,
     saveTextHighlight, recolorHighlight, saveHighlightDetails, removeHighlight, saveInkAnnotation, eraseInkAt, undoAnnotation, togglePageMark};
 }

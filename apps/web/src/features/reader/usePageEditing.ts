@@ -1,15 +1,17 @@
 import {useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject} from 'react';
 import './PageEditing.css';
+import {useDocumentScope} from '../../shared/useDocumentScope';
 
 type Options = {
   documentId: string; count: number; root: RefObject<HTMLDivElement | null>;
-  beforeSave: () => Promise<void>;
-  saved: (page: number) => void;
+  beforeSave: (pages: (number | null)[]) => Promise<void>;
+  saved: (pages: (number | null)[], selected: number) => void;
   failed: (message: string) => void;
 };
 type Gesture = {id: number; page: number; x: number; y: number; active: boolean; timer: number; host: HTMLElement};
 
 export function usePageEditing(options: Options) {
+  const capture=useDocumentScope(options.documentId);
   const current = useRef(options); current.current = options;
   const [order, setOrder] = useState<number[] | null>(null);
   const orderRef = useRef<number[] | null>(null);
@@ -18,6 +20,8 @@ export function usePageEditing(options: Options) {
   const saving = useRef(false), suppressClick = useRef(false);
   const frame = useRef<number | null>(null);
   const gesture = useRef<Gesture | null>(null);
+  const revision = useRef<{revision: string; page_count: number} | null>(null);
+  useEffect(()=>{revision.current=null;},[options.documentId]);
   const clear = () => {
     const previous = gesture.current;
     gesture.current = null;
@@ -60,24 +64,38 @@ export function usePageEditing(options: Options) {
     if (saving.current) return;
     saving.current = true; setBusy(true);
     const state = current.current;
+    const valid=capture();
     try {
-      const response = await fetch(`/api/documents/${state.documentId}/pages`);
-      const metadata = await response.json();
-      if (!response.ok) throw Error(metadata.detail || '读取页面失败');
+      if (!revision.current) {
+        const response = await fetch(`/api/documents/${state.documentId}/pages`);
+        const metadata = await response.json();
+        if (!response.ok) throw Error(metadata.detail || '读取页面失败');
+        revision.current=metadata;
+      }
+      const metadata = revision.current!;
+      if (!valid()) return;
       if (metadata.page_count !== state.count) throw Error('教材已更新，请重新打开后再操作。');
-      await state.beforeSave();
+      await state.beforeSave(pages);
+      if (!valid()) return;
       const result = await fetch(`/api/documents/${state.documentId}/pages`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_revision:metadata.revision,pages})});
       const data = await result.json();
       if (!result.ok) throw Error(data.detail || '保存页面失败');
-      state.saved(selected);
-    } catch (reason) {state.failed(reason instanceof Error ? reason.message : '保存页面失败');}
+      if (!valid()) return;
+      revision.current=data;
+      state.saved(pages,selected);
+    } catch (reason) {revision.current=null;if(valid())state.failed(reason instanceof Error ? reason.message : '保存页面失败');}
     finally {saving.current=false; setBusy(false); setOrder(null); orderRef.current=null;}
   };
   const insert = (page: number) => {
     if (saving.current || gesture.current) return;
     const pages: (number | null)[] = Array.from({length:options.count}, (_,index)=>index+1);
     pages.splice(page,0,null);
-    void save(pages,page+1);
+    void save(pages,page);
+  };
+  const remove = (page: number) => {
+    if (saving.current || gesture.current || options.count<=1) return;
+    const pages=Array.from({length:options.count},(_,index)=>index+1).filter(number=>number!==page);
+    void save(pages,Math.min(page,pages.length));
   };
   const down = (event: ReactPointerEvent<HTMLDivElement>, page: number) => {
     if (saving.current || gesture.current || event.button !== 0 || (event.target as HTMLElement).closest('.thumbnail-star')) return;
@@ -113,7 +131,7 @@ export function usePageEditing(options: Options) {
     if (!cancelled && state.active && pages?.some((page,index)=>page!==index+1)) void save(pages,pages.indexOf(state.page)+1);
     else {setOrder(null);orderRef.current=null;}
   };
-  return {order,dragging,busy,insert,down,move,end,
+  return {order,dragging,busy,insert,remove,down,move,end,
     suppressClick: (event: React.MouseEvent) => {if(suppressClick.current || saving.current){event.preventDefault();event.stopPropagation();}},
   };
 }

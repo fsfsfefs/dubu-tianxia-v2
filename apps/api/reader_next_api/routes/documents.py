@@ -18,7 +18,7 @@ def create_router(runtime: Runtime) -> APIRouter:
         from pypdf import PdfReader
         try:
             path = runtime.repository.document_path(document_id)
-            return {'revision': hashlib.sha256(path.read_bytes()).hexdigest(), 'page_count': len(PdfReader(path).pages)}
+            return {'revision': next(item['sha256'] for item in runtime.repository.list_documents() if item['id'] == document_id), 'page_count': len(PdfReader(path).pages)}
         except LookupError as error:
             raise HTTPException(404, str(error)) from error
 

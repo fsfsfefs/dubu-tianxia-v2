@@ -1,40 +1,49 @@
 """Publish immutable PDF revisions with transactional page-reference updates."""
 import hashlib
+import os
 import json
 import shutil
 import sqlite3
 from uuid import uuid4
 
 from pypdf import PdfReader, PdfWriter
-from .document_outline import resolve_outline
+from .compatibility import _pdf_outline
 from .chapters import chapter_key
 
 
 def edit_pages(repo, document_id, revision, pages):
     path = repo.document_path(document_id)
-    if hashlib.sha256(path.read_bytes()).hexdigest() != revision:
+    with repo.connect() as connection:
+        current = connection.execute('SELECT sha256 FROM documents WHERE id=?', (document_id,)).fetchone()
+    if current is None or current['sha256'] != revision:
         raise RuntimeError('页面已发生变化，请重新打开页面编辑器。')
     reader = PdfReader(path)
     count = len(reader.pages)
     originals = [page for page in pages if page is not None]
-    if sorted(originals) != list(range(1, count + 1)) or len(pages) > count + 100:
-        raise ValueError('必须保留每张原页且各出现一次，单次最多插入100张空白页。')
+    if not pages or len(set(originals)) != len(originals) or any(type(page) is not int or not 1 <= page <= count for page in originals) or pages.count(None) > 100:
+        raise ValueError('至少保留一页，原页不可重复且必须在有效范围内，单次最多插入100张空白页。')
     mapping = {old: new for new, old in enumerate(pages, 1) if old is not None}
-    outline = resolve_outline(repo, document_id)['outline']
-    updated = sorted([{**node, 'page': mapping[node['page']]} for node in outline], key=lambda node: node['page'])
+    def destination(old):
+        if old in mapping:
+            return mapping[old]
+        following = next((page for page in sorted(mapping) if page >= old), max(mapping, default=0))
+        return mapping.get(following, 1)
+    outline = [{key: node[key] for key in ('title', 'page', 'depth')} for node in repo.get_imported_outline(document_id)] or _pdf_outline(path)
+    indexed = sorted(enumerate(outline), key=lambda pair: destination(pair[1]['page']))
+    updated = [{**node, 'page': destination(node['page'])} for _, node in indexed]
     # Moving a child ahead of its parent can invalidate the old hierarchy.
     for index, node in enumerate(updated):
         node['depth'] = min(node['depth'], updated[index-1]['depth'] + 1) if index else 0
-    identities = {}
-    for index in range(len(outline)):
-        target = next(i for i, node in enumerate(updated) if node['title'] == outline[index]['title'] and node['page'] == mapping[outline[index]['page']])
-        identities[chapter_key(document_id, outline, index)] = chapter_key(document_id, updated, target)
+    identities = {chapter_key(document_id, outline, old): chapter_key(document_id, updated, new) for new, (old, _) in enumerate(indexed)}
     snapshot = repo.root / 'backups' / ('page-edit-' + uuid4().hex)
     snapshot.mkdir(parents=True)
     # A consistent whole-database recovery point, plus the original PDF.
     with repo.connect() as source, sqlite3.connect(snapshot / 'reader.db') as backup:
         source.backup(backup)
-    shutil.copy2(path, snapshot / path.name)
+    try:
+        os.link(path, snapshot / path.name)
+    except OSError:
+        shutil.copy2(path, snapshot / path.name)
     output = repo.documents_dir / (uuid4().hex + '.pdf')
     writer = PdfWriter()
     for old in pages:
@@ -50,17 +59,26 @@ def edit_pages(repo, document_id, revision, pages):
     try:
         with output.open('wb') as stream:
             writer.write(stream)
-        digest = hashlib.sha256(output.read_bytes()).hexdigest()
+        with output.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
         with repo.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT sha256 FROM documents WHERE id=?', (document_id,)).fetchone()
             if row is None or row['sha256'] != revision:
                 raise RuntimeError('教材版本已更新，请重新打开编辑器。')
+            db.execute('CREATE TEMP TABLE page_mapping(old INTEGER PRIMARY KEY, new INTEGER NOT NULL)')
+            db.executemany('INSERT INTO page_mapping VALUES(?,?)', mapping.items())
             for table in ('notes', 'highlights', 'flashcards', 'reading_positions', 'ocr_pages', 'rag_chunks'):
-                # Negative temporary values avoid composite-unique collisions on swaps.
+                if table in ('highlights', 'ocr_pages', 'rag_chunks'):
+                    db.execute(f'DELETE FROM {table} WHERE document_id=? AND page_number NOT IN (SELECT old FROM page_mapping)', (document_id,))
+                # Stage negative numbers so swaps cannot collide with composite unique keys.
+                if table == 'reading_positions':
+                    position = db.execute('SELECT page_number FROM reading_positions WHERE document_id=?', (document_id,)).fetchone()
+                    if position and position['page_number'] not in mapping:
+                        db.execute('UPDATE reading_positions SET page_number=? WHERE document_id=?', (destination(position['page_number']), document_id))
+                        continue
                 db.execute(f'UPDATE {table} SET page_number=-page_number WHERE document_id=?', (document_id,))
-                for old, new in mapping.items():
-                    db.execute(f'UPDATE {table} SET page_number=? WHERE document_id=? AND page_number=?', (new, document_id, -old))
+                db.execute(f'UPDATE {table} SET page_number=(SELECT new FROM page_mapping WHERE old=-{table}.page_number) WHERE document_id=?', (document_id,))
             if repo.rag_fts_available:
                 db.execute('DELETE FROM rag_chunks_fts WHERE document_id=?', (document_id,))
                 db.execute('INSERT INTO rag_chunks_fts(chunk_id,document_id,page_number,content) SELECT id,document_id,page_number,content FROM rag_chunks WHERE document_id=?', (document_id,))
@@ -71,11 +89,11 @@ def edit_pages(repo, document_id, revision, pages):
                 for row in rows:
                     covered = [mapping[p] for p in range(row['start_page'], row['end_page']+1) if p in mapping]
                     key = identities.get(row['chapter_key'], row['chapter_key'])
-                    db.execute(f'UPDATE {table} SET chapter_key=?,start_page=?,end_page=? WHERE rowid=?', (key, min(covered), max(covered), row['edit_id']))
+                    db.execute(f'UPDATE {table} SET chapter_key=?,start_page=?,end_page=? WHERE rowid=?', (key if covered else 'deleted:' + key, min(covered) if covered else destination(row['start_page']), max(covered) if covered else destination(row['start_page']), row['edit_id']))
                     if table == 'chapter_drafts':
                         links = json.loads(row['links'])
                         for link in links:
-                            link['page'] = mapping.get(link['page'], link['page'])
+                            link['page'] = destination(link['page'])
                         db.execute('UPDATE chapter_drafts SET links=? WHERE id=?', (json.dumps(links, ensure_ascii=False), row['id']))
             db.execute('DELETE FROM document_outlines WHERE document_id=?', (document_id,))
             for index, node in enumerate(updated):
@@ -88,8 +106,8 @@ def edit_pages(repo, document_id, revision, pages):
                 if not request or not request.get('outline'):
                     continue
                 previous = request['outline']
-                reordered = sorted(enumerate(previous), key=lambda pair: mapping.get(pair[1]['page'], pair[1]['page']))
-                request['outline'] = [{**node, 'page': mapping.get(node['page'], node['page'])} for _, node in reordered]
+                reordered = sorted(enumerate(previous), key=lambda pair: destination(pair[1]['page']))
+                request['outline'] = [{**node, 'page': destination(node['page'])} for _, node in reordered]
                 for index, node in enumerate(request['outline']):
                     node['depth'] = min(node['depth'], request['outline'][index-1]['depth']+1) if index else 0
                 selected = request.get('chapter_index')

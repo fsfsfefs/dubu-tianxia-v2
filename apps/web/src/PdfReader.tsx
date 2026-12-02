@@ -1,3 +1,5 @@
+import {useDocumentScope} from './shared/useDocumentScope';
+import {editablePdf,pageIdentity,preparePageLayout,disposeEditablePdf} from './features/reader/editablePdf';
 import {usePageEditing} from './features/reader/usePageEditing';
 import {useInkTarget} from './features/reader/sharedInk';
 import {useReaderZoom,pageContentTop} from './features/reader/useReaderZoom';
@@ -79,9 +81,9 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
   const {query, setQuery, searching, searchedPages, setSearchedPages, lastSearchQuery, setLastSearchQuery, results, setResults, searchDocument, cancelSearch, pageTextCache} = usePdfSearch(document.id, pdf, setError);
   const {palmProtection,setPalmProtection,renameMark,removeMark,annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly, annotationDraft, setAnnotationDraft, annotationToolbarOpen, setAnnotationToolbarOpen, annotationUndoDepth,
     highlightQuery, setHighlightQuery, editingHighlight, setEditingHighlight, highlightComment, setHighlightComment, highlightTags, setHighlightTags,
-    saveTextHighlight, recolorHighlight, saveHighlightDetails, removeHighlight, saveInkAnnotation, eraseInkAt, undoAnnotation, togglePageMark} = useAnnotations(document, highlights, setHighlights, setError);
+    saveTextHighlight, recolorHighlight, saveHighlightDetails, removeHighlight, saveInkAnnotation, eraseInkAt, undoAnnotation, togglePageMark,resetAnnotationHistory,flushAnnotations} = useAnnotations(document, highlights, setHighlights, setError);
   const activateInk = useInkTarget('original:' + document.id, {undo: undoAnnotation, depth: annotationUndoDepth, marks: () => setInkMarksOpen(value => !value)});
-  const url = `/api/documents/${document.id}/file?edit=${pageEditRevision}`;
+  const url = `/api/documents/${document.id}/file`;
   currentPageRef.current = pageNumber;
   currentZoomRef.current = zoom;
 
@@ -104,14 +106,46 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
 
   const {wheelDirect,setWheelDirect,changeZoom,cancelZoom}=useReaderZoom({documentId:document.id,enabled:!!pdf,zoom,setZoom,root:scrollRef,stage:pagesRef,status:zoomStatusRef,touchWrites:!!annotationTool && !penOnly,regionMode,onTouchGesture:()=>{setSelection(null);setRegion(null);dragStart.current=null;dragPage.current=null;}});
 
+  const captureBook=useDocumentScope(document.id);
+  const pageLayout = useRef<Awaited<ReturnType<typeof preparePageLayout>> | null>(null);
+  const editAnchor = useRef<{top:number;left:number;page:number} | null>(null);
+  const [layoutRevision,setLayoutRevision] = useState(0);
+  useLayoutEffect(()=>{
+    const anchor=editAnchor.current,root=scrollRef.current;
+    if(!anchor || !root)return;
+    root.scrollTop=anchor.top;root.scrollLeft=anchor.left;
+    editAnchor.current=null;
+    positionReadyRef.current=true;
+    queueReadingPosition(anchor.page,readingPositionRef.current.pageOffset);
+  },[layoutRevision,queueReadingPosition]);
   const pageEditing = usePageEditing({documentId:document.id,count:pdf?.numPages || 0,root:thumbnailListRef,
-    beforeSave:async()=>{
+    beforeSave:async(pages)=>{
+      const valid=captureBook();
+      await flushAnnotations();
+      if(!valid())throw Error('教材已切换');
+      const prepared=await preparePageLayout(pdf!,pages);
+      if(!valid()){prepared.cancel();throw Error('教材已切换');}
+      pageLayout.current=prepared;
+
       positionReadyRef.current=false;
       if(positionSaveTimer.current!==null){window.clearTimeout(positionSaveTimer.current);positionSaveTimer.current=null;}
       await savePosition(document.id,{page_number:readingPositionRef.current.pageNumber,zoom:currentZoomRef.current,page_offset:readingPositionRef.current.pageOffset});
     },
-    saved:page=>onPagesEdited?.(page),
-    failed:message=>{positionReadyRef.current=true;setError(message);},
+    saved:(pages,page)=>{
+      const root=scrollRef.current!;
+      editAnchor.current={top:root.scrollTop,left:root.scrollLeft,page};
+      const mapping=new Map(pages.flatMap((old,index)=>old===null?[]:[[old,index+1] as const]));
+      const remap=<T,>(cache: Map<number,T>)=>{const rows=[...cache];cache.clear();for(const [old,value] of rows){const next=mapping.get(old);if(next)cache.set(next,value);}};
+      remap(pageTextCache.current);remap(ocrCache.current);remap(pageSources.current);
+      pageLayout.current!.apply();pageLayout.current=null;
+      setHighlights(items=>items.flatMap(item=>{const next=mapping.get(item.page_number);return next?[next===item.page_number?item:{...item,page_number:next}]:[];}));
+      resetAnnotationHistory();setSelection(null);setRegion(null);setPageNumber(page);
+      readingPositionRef.current={pageNumber:page,pageOffset:readingPositionRef.current.pageOffset};
+      setLayoutRevision(value=>value+1);
+      void getDocumentOutline(document.id).then(result=>setOutline(result.outline)).catch(reason=>setError(reason.message));
+      onPagesEdited?.(page);
+    },
+    failed:message=>{pageLayout.current?.cancel();pageLayout.current=null;positionReadyRef.current=true;setError(message);},
   });
   useAutoDismiss(error, () => setError(''));
 
@@ -128,6 +162,7 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
   useEffect(() => {
     let alive = true;
     const loadingTask = getDocument({url});
+    let view: PDFDocumentProxy | undefined;
     positionReadyRef.current = false;
     pendingRestoreRef.current = null;
     if (positionSaveTimer.current !== null) window.clearTimeout(positionSaveTimer.current);
@@ -149,14 +184,14 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
         setHighlights(savedHighlights);
         savedOcrPages.forEach(item => pageTextCache.current.set(item.page_number, item.text));
         setSearchedPages(pageTextCache.current.size);
-        setPdf(loadedPdf);
+        view=editablePdf(loadedPdf);setPdf(view);
         void getDocumentOutline(document.id).then(result=>{if(alive)setOutline(result.outline);}).catch(reason=>{if(alive)setError(reason.message);});
       })
       .catch(reason => {
         if (alive) setError(reason instanceof Error ? reason.message : 'PDF 加载失败');
       })
       .finally(() => alive && setLoading(false));
-    return () => { alive = false; void loadingTask.destroy(); };
+    return () => { alive = false; if(view)disposeEditablePdf(view);pageLayout.current?.cancel();void loadingTask.destroy(); };
     // Opening a document captures whether this entry is a normal resume or an
     // explicit page jump. Later jumps must not reload the PDF.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -475,8 +510,8 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
     </div>}
     {sidebarMode && sidebarMode !== 'summary' && pdf && <aside className="reader-side-panel" aria-label="页面与目录导航">
       <header><nav><button className={sidebarMode === 'pages' ? 'active' : ''} aria-selected={sidebarMode === 'pages'} onClick={() => setSidebarMode('pages')}>页面</button><button className={sidebarMode === 'outline' ? 'active' : ''} aria-selected={sidebarMode === 'outline'} onClick={() => setSidebarMode('outline')}>目录</button><button onClick={() => setSidebarMode('summary')}>总结</button></nav><span>{sidebarMode === 'pages' ? `${pageNumber} / ${pdf.numPages}` : `${outline.length} 项`}</span><button className="side-panel-collapse" aria-label="收起页面与目录导航" onClick={() => setSidebarMode(null)}>‹</button></header>
-      <div className="page-sidebar-actions"><button disabled={pageEditing.busy} onClick={()=>pageEditing.insert(pageNumber)}>插入空白页</button><button disabled={pageEditing.busy} onClick={()=>setOutlineEditorOpen(true)}>手动编辑目录</button>{pageEditing.busy && <span role="status">正在保存页面…</span>}</div>{sidebarMode === 'pages' ? <div className="thumbnail-list" ref={thumbnailListRef} data-saving={pageEditing.busy} onPointerMove={pageEditing.move} onPointerUp={event=>pageEditing.end(event)} onPointerCancel={event=>pageEditing.end(event,true)} onLostPointerCapture={event=>pageEditing.end(event,true)}>
-        {(pageEditing.order || Array.from({length:pdf.numPages},(_,index)=>index+1)).map(page=><div key={page} className="page-sort-item" data-page-sort={page} data-dragging={pageEditing.dragging===page}
+      <div className="page-sidebar-actions"><button disabled={pageEditing.busy} onClick={()=>pageEditing.insert(pageNumber)}>插入空白页</button><button disabled={pageEditing.busy || pdf.numPages<=1} onClick={()=>pageEditing.remove(pageNumber)}>删除当前页</button><button disabled={pageEditing.busy} onClick={()=>setOutlineEditorOpen(true)}>手动编辑目录</button>{pageEditing.busy && <span role="status">正在保存页面…</span>}</div>{sidebarMode === 'pages' ? <div className="thumbnail-list" ref={thumbnailListRef} data-saving={pageEditing.busy} onPointerMove={pageEditing.move} onPointerUp={event=>pageEditing.end(event)} onPointerCancel={event=>pageEditing.end(event,true)} onLostPointerCapture={event=>pageEditing.end(event,true)}>
+        {(pageEditing.order || Array.from({length:pdf.numPages},(_,index)=>index+1)).map(page=><div key={pageIdentity(pdf,page)} className="page-sort-item" data-page-sort={page} data-dragging={pageEditing.dragging===page}
           onPointerDown={event=>pageEditing.down(event,page)} onClickCapture={pageEditing.suppressClick}
           onContextMenu={event=>event.preventDefault()} onDragStart={event=>event.preventDefault()}>
           <PdfThumbnail pdf={pdf} pageNumber={page} current={pageNumber===page} marked={highlights.some(item=>item.page_number===page && item.rects.length===0)} scrollRoot={thumbnailListRef} onSelect={changePage} onToggleMark={page=>void togglePageMark(page)}/>
@@ -509,7 +544,7 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
       {pdf && Array.from({length: pdf.numPages}, (_, index) => {
         const continuousPage = index + 1;
         return <ContinuousPdfPage
-          key={continuousPage}
+          key={pageIdentity(pdf,continuousPage)}
           pdf={pdf}
           documentId={document.id}
           pageNumber={continuousPage}

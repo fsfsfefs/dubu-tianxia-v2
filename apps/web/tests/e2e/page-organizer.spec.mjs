@@ -38,12 +38,27 @@ test('thumbnail long press saves order and one-click blank insertion keeps the r
   await expect(sidebar.locator('[data-page-sort="2"] .thumbnail-item')).toHaveAttribute('aria-current','page');
   await expect(page.getByLabel('PDF页码',{exact:true})).toHaveValue('2');
   await expect(sidebar.getByRole('button',{name:'插入空白页',exact:true})).toBeEnabled();
+  await page.evaluate(()=>{window.__keptReader=document.querySelector('.pdf-reader');window.__keptCanvas=document.querySelector('[data-page-number="2"] canvas');window.__keptScroll=document.querySelector('.pdf-scroll').scrollTop;});
   const inserted=page.waitForResponse(r=>r.url().endsWith('/pages')&&r.request().method()==='PUT');
   await sidebar.getByRole('button',{name:'插入空白页',exact:true}).click();
   const response=await inserted;
   expect(response.status()).toBe(200);
   expect(response.request().postDataJSON().pages).toEqual([1,2,null]);
-  await expect(page.getByLabel('PDF页码',{exact:true})).toHaveValue('3');
+  await expect(page.getByLabel('PDF页码',{exact:true})).toHaveValue('2');
+  expect(await page.evaluate(()=>document.querySelector('.pdf-reader')===window.__keptReader && document.querySelector('[data-page-number="2"] canvas')===window.__keptCanvas)).toBe(true);
+  expect(await page.evaluate(()=>Math.abs(document.querySelector('.pdf-scroll').scrollTop-window.__keptScroll))).toBeLessThan(2);
   await expect(sidebar.locator('.thumbnail-item')).toHaveCount(3);
   expect((await(await page.request.get(`/api/documents/${book.id}/pages`)).json()).page_count).toBe(3);
+  const deleted=page.waitForResponse(r=>r.url().endsWith('/pages')&&r.request().method()==='PUT');
+  await sidebar.getByRole('button',{name:'删除当前页',exact:true}).click();
+  const deletion=await deleted;
+  expect(deletion.status()).toBe(200);
+  expect(deletion.request().postDataJSON().pages).toEqual([1,3]);
+  await expect(sidebar.locator('.thumbnail-item')).toHaveCount(2);
+  await expect(page.getByLabel('PDF页码',{exact:true})).toHaveValue('2');
+  expect(await page.evaluate(()=>document.querySelector('.pdf-reader')===window.__keptReader)).toBe(true);
+  await sidebar.getByRole('button',{name:'删除当前页',exact:true}).click();
+  await expect(sidebar.locator('.thumbnail-item')).toHaveCount(1);
+  await expect(sidebar.getByRole('button',{name:'删除当前页',exact:true})).toBeDisabled();
+
 });
