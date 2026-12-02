@@ -18,7 +18,7 @@ async function result<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-export function useChapterDrafts(documentId?: string) {
+export function useChapterDrafts(documentId?: string, revision = 0) {
   const [snapshot, setSnapshot] = useState<{id?: string; items: ChapterDraft[]}>({items: []});
   const [error, setError] = useState('');
   const [previewZooms, setPreviewZooms] = useState<Record<string, number>>(() => readMemory('draft-zooms', {}));
@@ -40,7 +40,7 @@ export function useChapterDrafts(documentId?: string) {
       })
       .catch(reason => {if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '读取导入稿失败。');});
     return () => controller.abort();
-  }, [documentId]);
+  }, [documentId,revision]);
 
   function record(draft: ChapterDraft) {
     setSnapshot(current => {

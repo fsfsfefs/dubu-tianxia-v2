@@ -52,6 +52,7 @@ import './reading-agent.css';
 import './structured-content.css';
 
 export function App() {
+  const [pageEditRevision,setPageEditRevision] = useState(0);
   const [guideOpen, setGuideOpen] = useState(false);
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
@@ -82,7 +83,7 @@ export function App() {
       activeDocument, activeProfile, currentPage, excerpt, busy, setBusy, setError,
     });
   const {flashcards, setFlashcards, setFloatingCardId, setRecognizedCardCount, makeFlashcardsFromExcerpt} = practice;
-  const chapterDrafts = useChapterDrafts(activeDocument?.id);
+  const chapterDrafts = useChapterDrafts(activeDocument?.id,pageEditRevision);
   const overview = useOverview({activeDocument, activeProfile, profiles, currentPage, screen, backgroundTasks, setBackgroundTasks, setTaskCenterOpen, setError, notes, flashcards,
     enterReader: (...args) => enterReader(...args), goBack: () => goBack(), refreshTasksNow: () => refreshTasksNow(), cancelTask: id => cancelTask(id)});
   const {chapterSummaries, setChapterSummaries, chapterSummaryProgress, sourceTrace, setSourceTrace, bookGenerationTask, returnToSelectedSummary, cancelBookStructure} = overview;
@@ -135,7 +136,7 @@ export function App() {
     reset: () => { setNotes([]); setFlashcards([]); setChapterSummaries([]);},
     loaded: data => { setNotes(data.notes); setFlashcards(data.flashcards); setChapterSummaries(data.summaries);},
     error: setError,
-  });
+  },pageEditRevision);
   useEffect(() => {
     setFloatingCardOffset({x: 0, y: 0}); setIncludeCurrentExcerpt(true);
   }, [activeDocument?.id]);
@@ -414,7 +415,7 @@ export function App() {
 
   return <div className={`reader-shell ${assistantOpen ? 'assistant-dock-open' : ''}`} style={{'--assistant-width': `${assistantWidth}px`} as React.CSSProperties}>
     {guideUi}<main className="reader-panel">
-      {activeDocument ? <Suspense fallback={<div className="empty" role="status">正在打开阅读器…</div>}><PdfReader draftModel={chapterDrafts} chapterSummaries={chapterSummaries} onOpenGuide={() => setGuideOpen(true)} document={activeDocument} targetPage={currentPage} targetPageRevision={readerPageRevision} restoreLastPosition={readerRestorePosition} sourceTrace={sourceTrace} onSourceTraceNavigate={index => setSourceTrace(trace => trace ? {...trace, index} : null)} onSourceTraceReturn={returnToSelectedSummary} onSourceTraceClose={() => setSourceTrace(null)} onBack={goBack} assistantOpen={assistantOpen} onAssistantToggle={() => setAssistantOpen(value => !value)} onExcerpt={text => {setExcerpt(text); setIncludeCurrentExcerpt(true); setPanelMode('chat'); setAssistantOpen(true);}} onRegionExcerpt={handleRegionQuestions} onAiAssist={startReadingAssist} notes={notes} onCreatePageNote={createPageStickyNote} onUpdatePageNote={updatePageStickyNote} onDeletePageNote={deletePageStickyNote} onPageChange={setCurrentPage}/></Suspense> : <div className="empty hero"><div className="paper-icon">＋</div><h1>把教材放回阅读中心</h1><p>导入 PDF 后，可以边读边摘录、提问和整理知识。</p><button onClick={() => fileInput.current?.click()}>选择 PDF</button></div>}
+      {activeDocument ? <Suspense fallback={<div className="empty" role="status">正在打开阅读器…</div>}><PdfReader key={`${activeDocument.id}:${pageEditRevision}`} pageEditRevision={pageEditRevision} onPagesEdited={page=>{enterReader(activeDocument,page);setPageEditRevision(value=>value+1);}} draftModel={chapterDrafts} chapterSummaries={chapterSummaries} onOpenGuide={() => setGuideOpen(true)} document={activeDocument} targetPage={currentPage} targetPageRevision={readerPageRevision} restoreLastPosition={readerRestorePosition} sourceTrace={sourceTrace} onSourceTraceNavigate={index => setSourceTrace(trace => trace ? {...trace, index} : null)} onSourceTraceReturn={returnToSelectedSummary} onSourceTraceClose={() => setSourceTrace(null)} onBack={goBack} assistantOpen={assistantOpen} onAssistantToggle={() => setAssistantOpen(value => !value)} onExcerpt={text => {setExcerpt(text); setIncludeCurrentExcerpt(true); setPanelMode('chat'); setAssistantOpen(true);}} onRegionExcerpt={handleRegionQuestions} onAiAssist={startReadingAssist} notes={notes} onCreatePageNote={createPageStickyNote} onUpdatePageNote={updatePageStickyNote} onDeletePageNote={deletePageStickyNote} onPageChange={setCurrentPage}/></Suspense> : <div className="empty hero"><div className="paper-icon">＋</div><h1>把教材放回阅读中心</h1><p>导入 PDF 后，可以边读边摘录、提问和整理知识。</p><button onClick={() => fileInput.current?.click()}>选择 PDF</button></div>}
     </main>
 
     {assistantOpen && <div className="panel-resizer main-panel-resizer" role="separator" aria-label="调整 PDF 与 AI 助读区域宽度" aria-orientation="vertical" aria-valuemin={340} aria-valuemax={760} aria-valuenow={Math.round(assistantWidth)} tabIndex={0} onPointerDown={event => beginPanelResize(event, 'assistant')} onKeyDown={event => {if (event.key === 'ArrowLeft') {event.preventDefault(); resizePanelByKeyboard('assistant', 16);} if (event.key === 'ArrowRight') {event.preventDefault(); resizePanelByKeyboard('assistant', -16);}}}><span/></div>}

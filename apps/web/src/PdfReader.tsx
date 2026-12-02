@@ -1,4 +1,4 @@
-import {PageOrganizer} from './features/reader/PageOrganizer';
+import {usePageEditing} from './features/reader/usePageEditing';
 import {useInkTarget} from './features/reader/sharedInk';
 import {useReaderZoom,pageContentTop} from './features/reader/useReaderZoom';
 import {joinRegionLines} from './features/reader/regionText';
@@ -30,8 +30,7 @@ import type {SelectionState, OutlineEntry, PageRegion, ReaderProps, ContinuousPa
 export type {SourceTraceLocation, SourceTraceNavigation} from './PdfPages';
 const EMPTY_HIGHLIGHTS: Highlight[] = [];
 type PageHandlers = Pick<ContinuousPageProps, 'onMouseUp' | 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onAnnotationSave' | 'onAnnotationErase'>;
-export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onPageChange, onBack, onOpenGuide, onAssistantToggle, assistantOpen, notes = [], chapterSummaries = [], draftModel, onCreatePageNote, onUpdatePageNote, onDeletePageNote, targetPage, targetPageRevision = 0, restoreLastPosition = true, sourceTrace, onSourceTraceNavigate, onSourceTraceReturn, onSourceTraceClose}: ReaderProps) {
-  const [pageOrganizerOpen, setPageOrganizerOpen] = useState(false);
+export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onPageChange, onBack, onOpenGuide, onAssistantToggle, assistantOpen, notes = [], chapterSummaries = [], draftModel, onCreatePageNote, onUpdatePageNote, onDeletePageNote, targetPage, targetPageRevision = 0, pageEditRevision = 0, onPagesEdited, restoreLastPosition = true, sourceTrace, onSourceTraceNavigate, onSourceTraceReturn, onSourceTraceClose}: ReaderProps) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [initialPageDimensions, setInitialPageDimensions] = useState({width: 595, height: 842});
   const [pageNumber, setPageNumber] = useState(() => targetPage || 1);
@@ -82,7 +81,7 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
     highlightQuery, setHighlightQuery, editingHighlight, setEditingHighlight, highlightComment, setHighlightComment, highlightTags, setHighlightTags,
     saveTextHighlight, recolorHighlight, saveHighlightDetails, removeHighlight, saveInkAnnotation, eraseInkAt, undoAnnotation, togglePageMark} = useAnnotations(document, highlights, setHighlights, setError);
   const activateInk = useInkTarget('original:' + document.id, {undo: undoAnnotation, depth: annotationUndoDepth, marks: () => setInkMarksOpen(value => !value)});
-  const url = `/api/documents/${document.id}/file`;
+  const url = `/api/documents/${document.id}/file?edit=${pageEditRevision}`;
   currentPageRef.current = pageNumber;
   currentZoomRef.current = zoom;
 
@@ -105,6 +104,15 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
 
   const {wheelDirect,setWheelDirect,changeZoom,cancelZoom}=useReaderZoom({documentId:document.id,enabled:!!pdf,zoom,setZoom,root:scrollRef,stage:pagesRef,status:zoomStatusRef,touchWrites:!!annotationTool && !penOnly,regionMode,onTouchGesture:()=>{setSelection(null);setRegion(null);dragStart.current=null;dragPage.current=null;}});
 
+  const pageEditing = usePageEditing({documentId:document.id,count:pdf?.numPages || 0,root:thumbnailListRef,
+    beforeSave:async()=>{
+      positionReadyRef.current=false;
+      if(positionSaveTimer.current!==null){window.clearTimeout(positionSaveTimer.current);positionSaveTimer.current=null;}
+      await savePosition(document.id,{page_number:readingPositionRef.current.pageNumber,zoom:currentZoomRef.current,page_offset:readingPositionRef.current.pageOffset});
+    },
+    saved:page=>onPagesEdited?.(page),
+    failed:message=>{positionReadyRef.current=true;setError(message);},
+  });
   useAutoDismiss(error, () => setError(''));
 
   useLayoutEffect(() => {
@@ -123,7 +131,7 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
     positionReadyRef.current = false;
     pendingRestoreRef.current = null;
     if (positionSaveTimer.current !== null) window.clearTimeout(positionSaveTimer.current);
-    setInkMarksOpen(false);setOutline([]); setOutlineEditorOpen(false); setSummaryReturn(false); setSidebarMode(null); setLoading(true); setError(''); setPdf(null); setSelection(null); setResults([]); setQuery(''); setSearchedPages(0); setLastSearchQuery(''); setTextSource('none'); setOcrProgress(null); pageTextCache.current.clear(); ocrCache.current.clear();
+    setInkMarksOpen(false);setOutline([]); setOutlineEditorOpen(false); setSummaryReturn(false); setSidebarMode(pageEditRevision ? 'pages' : null); setLoading(true); setError(''); setPdf(null); setSelection(null); setResults([]); setQuery(''); setSearchedPages(0); setLastSearchQuery(''); setTextSource('none'); setOcrProgress(null); pageTextCache.current.clear(); ocrCache.current.clear();
     Promise.all([getPosition(document.id), listHighlights(document.id), listOcrPages(document.id).catch(() => []), loadingTask.promise])
       .then(async ([position, savedHighlights, savedOcrPages, loadedPdf]) => {
         if (!alive) return;
@@ -414,7 +422,6 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
 
 
   return <div onPointerDownCapture={activateInk} onFocusCapture={activateInk} ref={summaryHost} style={{'--summary-panel-width': `${summaryResize.width}px`} as CSSProperties} data-zoom={zoom.toFixed(3)} className={`pdf-reader original-reader ${toolbarCollapsed?'toolbar-is-collapsed':''} ${paperTone ? 'paper-tone' : ''} ${sidebarMode ? 'side-panel-open' : ''} ${sidebarMode === 'summary' ? 'summary-panel-open' : ''} ${notePanelOpen ? 'note-panel-open' : ''}`}>
-    {pageOrganizerOpen && pdf && <PageOrganizer documentId={document.id} pdf={pdf} current={pageNumber} onClose={()=>setPageOrganizerOpen(false)} beforeSave={async()=>{positionReadyRef.current=false;if(positionSaveTimer.current!==null){window.clearTimeout(positionSaveTimer.current);positionSaveTimer.current=null;}await savePosition(document.id,{page_number:readingPositionRef.current.pageNumber,zoom:currentZoomRef.current,page_offset:readingPositionRef.current.pageOffset});}} onFailure={()=>{positionReadyRef.current=true;}}/>}
     {outlineEditorOpen && <OutlineEditor documentId={document.id} onClose={()=>setOutlineEditorOpen(false)} onSaved={setOutline}/>}
     <div ref={toolbarRef} className="reader-toolbar original-toolbar">
       <div className="reader-book-heading">
@@ -468,7 +475,13 @@ export function PdfReader({document, onExcerpt, onRegionExcerpt, onAiAssist, onP
     </div>}
     {sidebarMode && sidebarMode !== 'summary' && pdf && <aside className="reader-side-panel" aria-label="页面与目录导航">
       <header><nav><button className={sidebarMode === 'pages' ? 'active' : ''} aria-selected={sidebarMode === 'pages'} onClick={() => setSidebarMode('pages')}>页面</button><button className={sidebarMode === 'outline' ? 'active' : ''} aria-selected={sidebarMode === 'outline'} onClick={() => setSidebarMode('outline')}>目录</button><button onClick={() => setSidebarMode('summary')}>总结</button></nav><span>{sidebarMode === 'pages' ? `${pageNumber} / ${pdf.numPages}` : `${outline.length} 项`}</span><button className="side-panel-collapse" aria-label="收起页面与目录导航" onClick={() => setSidebarMode(null)}>‹</button></header>
-      <div className="page-sidebar-actions"><button onClick={()=>setPageOrganizerOpen(true)}>编辑页序 / 插入空白页</button><button onClick={()=>setOutlineEditorOpen(true)}>手动编辑目录</button></div>{sidebarMode === 'pages' ? <div className="thumbnail-list" ref={thumbnailListRef}>{Array.from({length: pdf.numPages}, (_, index) => <PdfThumbnail key={index + 1} pdf={pdf} pageNumber={index + 1} current={pageNumber === index + 1} marked={highlights.some(item => item.page_number === index + 1 && item.rects.length === 0)} scrollRoot={thumbnailListRef} onSelect={changePage} onToggleMark={page => void togglePageMark(page)}/>)}</div> : <div className="side-outline-list"><button onClick={()=>setOutlineEditorOpen(true)}>{outline.length ? '编辑 / 校对目录' : 'AI生成 / 人工编写目录'}</button>{outline.map((item, index) => <button key={`${item.title}-${index}`} style={{paddingLeft: `${12 + item.depth * 14}px`}} aria-current={item.page === pageNumber ? 'page' : undefined} onClick={() => changePage(item.page)}><span>{item.title}</span><small>{item.page}</small></button>)}{!outline.length && <p>原文没有电子目录，可用AI生成草稿并人工校对。</p>}</div>}
+      <div className="page-sidebar-actions"><button disabled={pageEditing.busy} onClick={()=>pageEditing.insert(pageNumber)}>插入空白页</button><button disabled={pageEditing.busy} onClick={()=>setOutlineEditorOpen(true)}>手动编辑目录</button>{pageEditing.busy && <span role="status">正在保存页面…</span>}</div>{sidebarMode === 'pages' ? <div className="thumbnail-list" ref={thumbnailListRef} data-saving={pageEditing.busy} onPointerMove={pageEditing.move} onPointerUp={event=>pageEditing.end(event)} onPointerCancel={event=>pageEditing.end(event,true)} onLostPointerCapture={event=>pageEditing.end(event,true)}>
+        {(pageEditing.order || Array.from({length:pdf.numPages},(_,index)=>index+1)).map(page=><div key={page} className="page-sort-item" data-page-sort={page} data-dragging={pageEditing.dragging===page}
+          onPointerDown={event=>pageEditing.down(event,page)} onClickCapture={pageEditing.suppressClick}
+          onContextMenu={event=>event.preventDefault()} onDragStart={event=>event.preventDefault()}>
+          <PdfThumbnail pdf={pdf} pageNumber={page} current={pageNumber===page} marked={highlights.some(item=>item.page_number===page && item.rects.length===0)} scrollRoot={thumbnailListRef} onSelect={changePage} onToggleMark={page=>void togglePageMark(page)}/>
+        </div>)}
+      </div> : <div className="side-outline-list"><button onClick={()=>setOutlineEditorOpen(true)}>{outline.length ? '编辑 / 校对目录' : 'AI生成 / 人工编写目录'}</button>{outline.map((item, index) => <button key={`${item.title}-${index}`} style={{paddingLeft: `${12 + item.depth * 14}px`}} aria-current={item.page === pageNumber ? 'page' : undefined} onClick={() => changePage(item.page)}><span>{item.title}</span><small>{item.page}</small></button>)}{!outline.length && <p>原文没有电子目录，可用AI生成草稿并人工校对。</p>}</div>}
     </aside>}
     {pdf && <ReaderSummaries documentId={document.id} key={document.id} active={sidebarMode === 'summary'} resize={summaryResize} page={pageNumber} summaries={chapterSummaries} draftModel={draftModel} inkTools={{palmProtection,setPalmProtection,annotationTool, setAnnotationTool, annotationColor, setAnnotationColor, annotationWidth, setAnnotationWidth, eraserSize, setEraserSize, penOnly, setPenOnly}} onClose={() => setSidebarMode(null)} onPages={() => setSidebarMode('pages')} onOutline={() => setSidebarMode('outline')} onJump={page => {setSummaryReturn(true); changePage(page); setSidebarMode(null);}}/>}
     {notePanelOpen && <aside className="reader-note-panel" aria-label="页边便签">

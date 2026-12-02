@@ -34,6 +34,8 @@ export type ReaderProps = {
   onRegionExcerpt?: (text: string, page: number) => void;
   onAiAssist?: (text: string, action: 'explain' | 'summary' | 'questions' | 'connect') => void;
   onPageChange?: (page: number) => void;
+  onPagesEdited?: (page: number) => void;
+  pageEditRevision?: number;
   onBack?: () => void;
   onOpenGuide?: () => void;
   onAssistantToggle?: () => void;
